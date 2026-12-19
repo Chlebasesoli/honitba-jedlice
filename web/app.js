@@ -2550,12 +2550,9 @@ function loop(now) {
   adaptRes(now);
   updateTreeLOD();
   { const c = renderer.domElement; for (const m of lineMats) m.resolution.set(c.clientWidth, c.clientHeight); for (const m of routeMats) m.resolution.set(c.clientWidth, c.clientHeight); }
-  renderer.render(scene, camera); window.__frc = (window.__frc || 0) + 1;
+  renderer.render(scene, camera);
   updateLabels();
 }
 window.claude?.hot?.snapshot?.(hotState);
 window.claude?.hot?.ready ? window.claude.hot.ready(start) : start(window.claude?.hot?.data ?? {});
 
-window.__fr = () => [window.__frc, dirty, JSON.stringify(camera.view)];
-window.__dirty = () => { dirty = true; };
-window.__cam = () => ({});
