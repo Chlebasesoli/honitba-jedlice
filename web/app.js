@@ -297,6 +297,7 @@ let treeGroup, treeChunks = [];
 const CH = 520;
 const CLEAR = { kazatelna: 6, posed: 5, krmelec: 7, zasypnik: 3, slaniste: 2.5, vnadiste: 4, napajedlo: 4.5, kaliste: 5.5, jine: 1.5 };
 function treeHidden(x, y) {
+  if (NET) { const sn = nearestRoad(x, y, 4); if (sn && sn.d < RCLS[sn.k].w + 0.5) return true; }   // cesty bez stromů
   for (const d of devices.values()) {
     const r = CLEAR[d.typ]; if (!r) continue;
     const dx = x - d.loc.x, dy = y - d.loc.y; if (dx * dx + dy * dy < r * r) return true;
@@ -494,7 +495,7 @@ function placeTrees(only) {
 function updateTreeLOD() {
   if (!treeGroup) return;
   treeGroup.visible = L.stromy;
-  const nearD = fp.on ? (isMobile ? 1500 : 2500) : (isMobile ? 700 : 950);
+  const nearD = fp.on || drv.on ? (isMobile ? 1500 : 2500) : (isMobile ? 700 : 950);
   for (const ch of treeChunks) {
     const d = camera.position.distanceTo(ch.center) - CH * 0.7;
     const isNear = d < nearD;
@@ -754,9 +755,16 @@ function updateLabels() {
     if (!d._w || d._c !== compact) { d._w = d.pin.offsetWidth; d._c = compact; }
     free(s[0] - 14, s[1] - 14, d._w, 28);
   }
+  for (const b of barriers.values()) {
+    const s = L.zarizeni && !fp.on && project(b.obj.position.clone().add(new THREE.Vector3(0, 3, 0)), W, Hh);
+    const dist = camera.position.distanceTo(b.obj.position);
+    if (!s || dist > 4500 || s[0] < -40 || s[0] > W + 40 || s[1] < -20 || s[1] > Hh + 20) { b.pin.style.display = 'none'; continue; }
+    b.pin.style.display = ''; b.pin.classList.toggle('compact', dist > 1800);
+    b.pin.style.transform = `translate(${s[0] - 14}px,${s[1] - 14}px)`;
+  }
   const maxD = { obec: 14000, voda: 3200, teren: 5000, misto: 3000, cesta: 2500, sakral: 2200, chu: 0, ku: 9000 };
   for (const n of nameEls) {
-    const on = L.nazvy && !fp.on && (n.k !== 'ku' || L.ku);
+    const on = L.nazvy && !fp.on && !drv.on && (n.k !== 'ku' || L.ku);
     let s = null;
     if (on) {
       const p = toW(n.x, n.y, 8);
@@ -871,6 +879,683 @@ $('#fpL').onclick = () => { fp.yaw -= Math.PI / 8; applyFP(); };
 $('#fpR').onclick = () => { fp.yaw += Math.PI / 8; applyFP(); };
 $('#fpZ').onclick = () => { fp.fov = fp.fov > 30 ? 12 : 60; $('#fpZ').textContent = fp.fov < 30 ? 'Bez dalekohledu' : 'Dalekohled'; applyFP(); };
 
+// ---------- síť cest a trasy (autem / pěšky) ----------
+// třídy úseků z tools/network.py; car = nejvyšší rychlost autem (km/h), w = polovina šířky cesty (m)
+const RCLS = [
+  { n: 'silnice', car: 70, w: 3.2 }, { n: 'ulice', car: 40, w: 2.8 },
+  { n: 'zpevněná lesní cesta', car: 40, w: 2.4 }, { n: 'nezpevněná cesta', car: 25, w: 1.8 },
+  { n: 'průsek', car: 0, w: 1.2 },
+];
+const OFFROAD_CAR = 18, WALK_OFF = 3.2;   // km/h mimo cesty
+let NET = null;
+function buildNet() {
+  const s = VEC.sit; if (!s || !H) return;
+  const adj = Array.from({ length: s.n.length }, () => []);
+  const E = s.e.map(([a, b, k, , flat]) => {
+    const pts = []; for (let j = 0; j < flat.length; j += 2) pts.push([flat[j], flat[j + 1]]);
+    const cum = [0]; for (let j = 1; j < pts.length; j++) cum.push(cum[j - 1] + Math.hypot(pts[j][0] - pts[j - 1][0], pts[j][1] - pts[j - 1][1]));
+    // čas pěšky tam a zpět podle sklonu (Toblerova funkce), stoupání
+    let wf = 0, wb = 0, up = 0, dn = 0;
+    for (let j = 1; j < pts.length; j++) {
+      const [x0, y0] = pts[j - 1], [x1, y1] = pts[j], L = cum[j] - cum[j - 1], n = Math.max(1, Math.ceil(L / 12));
+      let hp = hAt(x0, y0);
+      for (let q = 1; q <= n; q++) {
+        const h = hAt(x0 + (x1 - x0) * q / n, y0 + (y1 - y0) * q / n), d = L / n, sl = (h - hp) / Math.max(d, 0.1);
+        wf += d / (6 / 3.6 * Math.exp(-3.5 * Math.abs(sl + 0.05))); wb += d / (6 / 3.6 * Math.exp(-3.5 * Math.abs(-sl + 0.05)));
+        if (h > hp) up += h - hp; else dn += hp - h; hp = h;
+      }
+    }
+    return { a, b, k, pts, cum, len: cum[cum.length - 1], wf, wb, up, dn };
+  });
+  E.forEach((e, i) => { if (e.a !== e.b) { adj[e.a].push(i); adj[e.b].push(i); } });
+  const GS = 25, grid = new Map();
+  E.forEach((e, i) => {
+    for (let j = 1; j < e.pts.length; j++) {
+      const [x0, y0] = e.pts[j - 1], [x1, y1] = e.pts[j], n = Math.max(1, Math.ceil(Math.hypot(x1 - x0, y1 - y0) / 8));
+      const seen = new Set();
+      for (let q = 0; q <= n; q++) {
+        const x = x0 + (x1 - x0) * q / n, y = y0 + (y1 - y0) * q / n;
+        for (const [ox, oy] of [[0, 0], [4, 4], [-4, -4], [4, -4], [-4, 4]]) {
+          const key = (Math.floor((x + ox) / GS) + 50) * 100000 + Math.floor((y + oy) / GS) + 50;
+          if (seen.has(key)) continue; seen.add(key);
+          let c = grid.get(key); if (!c) grid.set(key, c = []); c.push(i * 4096 + j);
+        }
+      }
+    }
+  });
+  NET = { nodes: s.n, E, adj, grid, GS, blocked: new Set() };
+  updateBlocked();
+}
+// nejbližší místo na cestě; ok(e, i) = filtr úseků
+function nearestRoad(x, y, R = 30, ok = null) {
+  if (!NET) return null;
+  const { grid, GS, E } = NET, r = R <= 4 ? 0 : Math.ceil(R / GS), cx = Math.floor(x / GS), cy = Math.floor(y / GS);
+  let best = null;
+  const test = (i, j) => {
+    const e = E[i]; if (ok && !ok(e, i)) return;
+    const [x0, y0] = e.pts[j - 1], [x1, y1] = e.pts[j], dx = x1 - x0, dy = y1 - y0, L2 = dx * dx + dy * dy || 1e-9;
+    const t = Math.max(0, Math.min(1, ((x - x0) * dx + (y - y0) * dy) / L2)), px = x0 + dx * t, py = y0 + dy * t, d = Math.hypot(x - px, y - py);
+    if (d <= R && (!best || d < best.d)) best = { e: i, j, d, x: px, y: py, s: e.cum[j - 1] + Math.sqrt(L2) * t, k: e.k };
+  };
+  if (R === Infinity) { E.forEach((e, i) => { for (let j = 1; j < e.pts.length; j++) test(i, j); }); return best; }
+  for (let a = -r; a <= r; a++) for (let b = -r; b <= r; b++) {
+    const c = grid.get((cx + a + 50) * 100000 + cy + b + 50); if (!c) continue;
+    for (const tag of c) test(Math.floor(tag / 4096), tag % 4096);
+  }
+  return best;
+}
+const carOk = (e, i) => RCLS[e.k].car > 0 && !NET.blocked.has(i);
+function edgeCost(e, i, fwd, mode) {
+  if (mode === 'car') return carOk(e, i) ? e.len / (RCLS[e.k].car * 0.72 / 3.6) : Infinity;
+  return fwd ? e.wf : e.wb;
+}
+function pointOn(e, s) {
+  const P = e.pts, cum = e.cum; let j = 1;
+  while (j < P.length - 1 && cum[j] < s) j++;
+  const t = Math.max(0, Math.min(1, (s - cum[j - 1]) / ((cum[j] - cum[j - 1]) || 1)));
+  return [P[j - 1][0] + (P[j][0] - P[j - 1][0]) * t, P[j - 1][1] + (P[j][1] - P[j - 1][1]) * t];
+}
+function slice(e, s0, s1) {
+  const a = Math.min(s0, s1), b = Math.max(s0, s1), out = [pointOn(e, a)];
+  for (let j = 0; j < e.pts.length; j++) if (e.cum[j] > a + 0.05 && e.cum[j] < b - 0.05) out.push(e.pts[j]);
+  out.push(pointOn(e, b));
+  return s1 < s0 ? out.reverse() : out;
+}
+class Heap {
+  constructor() { this.k = []; this.v = []; }
+  get size() { return this.k.length; }
+  push(k, v) { const K = this.k, V = this.v; let i = K.length; K.push(k); V.push(v); while (i) { const p = (i - 1) >> 1; if (K[p] <= k) break; K[i] = K[p]; V[i] = V[p]; i = p; } K[i] = k; V[i] = v; }
+  pop() {
+    const K = this.k, V = this.v, rk = K[0], rv = V[0], lk = K.pop(), lv = V.pop(), n = K.length;
+    if (n) { let i = 0; for (;;) { let c = 2 * i + 1; if (c >= n) break; if (c + 1 < n && K[c + 1] < K[c]) c++; if (K[c] >= lk) break; K[i] = K[c]; V[i] = V[c]; i = c; } K[i] = lk; V[i] = lv; }
+    return [rk, rv];
+  }
+}
+// Dijkstra; virtuální uzly (body na úseku) mají id >= počet uzlů a hrany v `extra`
+// rev: hledá cesty DO zdroje (krok v prev popisuje pohyb směrem ke zdroji)
+function dijkstra(srcs, mode, extra, rev = false) {
+  const N = NET.nodes.length + 4, dist = new Float64Array(N).fill(Infinity), prev = new Array(N).fill(null), hp = new Heap();
+  for (const [n, c] of srcs) { if (c < dist[n]) { dist[n] = c; hp.push(c, n); } }
+  while (hp.size) {
+    const [d, u] = hp.pop(); if (d > dist[u]) continue;
+    const relax = (v, c, step) => { const nd = d + c; if (nd < dist[v]) { dist[v] = nd; prev[v] = { u, step }; hp.push(nd, v); } };
+    if (u < NET.nodes.length) for (const i of NET.adj[u]) {
+      const e = NET.E[i], fwd = e.a === u, v = fwd ? e.b : e.a;
+      const c = edgeCost(e, i, rev ? !fwd : fwd, mode); if (c === Infinity) continue;
+      relax(v, c, rev ? { e: i, s0: fwd ? e.len : 0, s1: fwd ? 0 : e.len } : { e: i, s0: fwd ? 0 : e.len, s1: fwd ? e.len : 0 });
+    }
+    for (const x of extra.get(u) || []) if (x.c < Infinity) relax(x.to, x.c, x);
+  }
+  return { dist, prev };
+}
+const pushX = (m, k, v) => { let a = m.get(k); if (!a) m.set(k, a = []); a.push(v); };
+// virtuální uzel `id` na místě snap; out = hrany z něj, in = hrany do něj (pro dopředné i zpětné hledání)
+function linkVirtual(fw, bw, id, sn, mode) {
+  const e = NET.E[sn.e], i = sn.e, s = sn.s, cf = edgeCost(e, i, true, mode), cb = edgeCost(e, i, false, mode), L = e.len || 1;
+  // z virtuálního uzlu ven
+  pushX(fw, id, { to: e.a, c: cb * s / L, e: i, s0: s, s1: 0 }); pushX(fw, id, { to: e.b, c: cf * (L - s) / L, e: i, s0: s, s1: L });
+  pushX(fw, e.a, { to: id, c: cf * s / L, e: i, s0: 0, s1: s }); pushX(fw, e.b, { to: id, c: cb * (L - s) / L, e: i, s0: L, s1: s });
+  // zpětné hledání: krok popisuje skutečný pohyb
+  pushX(bw, id, { to: e.a, c: cf * s / L, e: i, s0: 0, s1: s }); pushX(bw, id, { to: e.b, c: cb * (L - s) / L, e: i, s0: L, s1: s });
+  pushX(bw, e.a, { to: id, c: cb * s / L, e: i, s0: s, s1: 0 }); pushX(bw, e.b, { to: id, c: cf * (L - s) / L, e: i, s0: s, s1: L });
+}
+function linkSame(fw, bw, a, sa, b, sb, mode) {   // oba body na stejném úseku
+  if (sa.e !== sb.e) return;
+  const e = NET.E[sa.e], fwd = sb.s >= sa.s, c = edgeCost(e, sa.e, fwd, mode) * Math.abs(sb.s - sa.s) / (e.len || 1);
+  pushX(fw, a, { to: b, c, e: sa.e, s0: sa.s, s1: sb.s }); pushX(bw, b, { to: a, c, e: sa.e, s0: sa.s, s1: sb.s });
+}
+function stepsFwd(prev, t) { const st = []; while (prev[t]) { st.unshift(prev[t].step); t = prev[t].u; } return st; }
+function stepsRev(prev, n) { const st = []; while (prev[n]) { st.push(prev[n].step); n = prev[n].u; } return st; }
+function stepsToPts(steps) {
+  const out = [];
+  for (const s of steps) {
+    const e = NET.E[s.e], p = slice(e, s.s0, s.s1);
+    for (const q of p) { const l = out[out.length - 1]; if (!l || Math.hypot(l[0] - q[0], l[1] - q[1]) > 0.05) out.push([q[0], q[1], e.k]); }
+  }
+  return out;
+}
+const sumSteps = (steps, mode) => steps.reduce((a, s) => { const e = NET.E[s.e], f = Math.abs(s.s1 - s.s0) / (e.len || 1); return a + edgeCost(e, s.e, s.s1 >= s.s0, mode) * f; }, 0);
+
+// hlavní plánovač: from = {x,y} nebo 'silnice'; to = {x,y}
+function planRoute(from, to, mode) {
+  if (!NET) return { err: 'Síť cest se ještě načítá.' };
+  const N = NET.nodes.length, S = N, T = N + 1;
+  const tSnapW = nearestRoad(to.x, to.y, 400) || nearestRoad(to.x, to.y, Infinity);
+  if (!tSnapW) return { err: 'V okolí cíle není žádná cesta.' };
+  const offT = tSnapW.d;
+  const legs = [];
+  const fromRoad = from === 'silnice';
+  const publicSrc = () => { const src = new Map(); NET.E.forEach((e, i) => { if (e.k <= 1 && !NET.blocked.has(i)) { src.set(e.a, 0); src.set(e.b, 0); } }); return [...src]; };
+  // pěšky od cíle (zpětně) – kolik času je z každého uzlu k cíli
+  const fwW = new Map(), bwW = new Map();
+  linkVirtual(fwW, bwW, T, tSnapW, 'walk');
+  const toT = dijkstra([[T, offT / (WALK_OFF / 3.6)]], 'walk', bwW, true);
+  if (mode === 'walk') {
+    let startPts = [], best, steps;
+    if (fromRoad) {
+      let bn = -1, bd = Infinity; for (const [n] of publicSrc()) if (toT.dist[n] < bd) { bd = toT.dist[n]; bn = n; }
+      if (bn < 0) return { err: 'Nenašel jsem cestu od silnice.' };
+      steps = stepsRev(toT.prev, bn); best = bd;
+    } else {
+      const sn = nearestRoad(from.x, from.y, 400) || nearestRoad(from.x, from.y, Infinity);
+      linkVirtual(fwW, bwW, S, sn, 'walk'); linkSame(fwW, bwW, S, sn, T, tSnapW, 'walk');
+      const r = dijkstra([[T, offT / (WALK_OFF / 3.6)]], 'walk', bwW, true);
+      if (r.dist[S] === Infinity) return { err: 'Pěšky se k cíli po cestách nedostaneš.' };
+      steps = stepsRev(r.prev, S); best = r.dist[S] + sn.d / (WALK_OFF / 3.6);
+      if (sn.d > 3) startPts = [[from.x, from.y, -1]];
+    }
+    let pts = [...startPts, ...stepsToPts(steps)];
+    if (offT > 3) pts.push([to.x, to.y, -1]);
+    legs.push({ mode: 'walk', pts });
+    return finishRoute(legs, best);
+  }
+  // autem: dojet k cestě, odkud je to k cíli nejrychleji, a dojít pěšky
+  const fwC = new Map(), bwC = new Map();
+  let srcs, sSnap = null;
+  if (fromRoad) srcs = publicSrc();
+  else {
+    sSnap = nearestRoad(from.x, from.y, 400, carOk) || nearestRoad(from.x, from.y, Infinity, carOk);
+    if (!sSnap) return { err: 'Autem tu není kudy jet.' };
+    linkVirtual(fwC, bwC, S, sSnap, 'car'); srcs = [[S, 0]];
+  }
+  const tSnapC = nearestRoad(to.x, to.y, 400, carOk);
+  if (tSnapC) { linkVirtual(fwC, bwC, T, tSnapC, 'car'); if (sSnap) linkSame(fwC, bwC, S, sSnap, T, tSnapC, 'car'); }
+  const car = dijkstra(srcs, 'car', fwC);
+  const PARK = 45;   // s – zaparkovat a vystoupit
+  let bn = -1, bt = Infinity;
+  for (let n = 0; n < N; n++) { const t = car.dist[n] + toT.dist[n] + PARK; if (t < bt) { bt = t; bn = n; } }
+  let directT = Infinity;
+  if (tSnapC) directT = car.dist[T] + tSnapC.d / (WALK_OFF / 3.6) + (tSnapC.d > 8 ? PARK : 0);
+  let carSteps, walkPts = [], total;
+  if (directT <= bt) {
+    if (directT === Infinity) return { err: 'Autem se k cíli nedostaneš – zkus pěšky.' };
+    carSteps = stepsFwd(car.prev, T); total = directT;
+    if (tSnapC.d > 3) walkPts = [[tSnapC.x, tSnapC.y, -1], [to.x, to.y, -1]];
+  } else {
+    if (bn < 0) return { err: 'Autem se k cíli nedostaneš – zkus pěšky.' };
+    carSteps = stepsFwd(car.prev, bn); total = bt;
+    walkPts = stepsToPts(stepsRev(toT.prev, bn)); if (offT > 3) walkPts.push([to.x, to.y, -1]);
+  }
+  const cp = stepsToPts(carSteps);
+  if (cp.length > 1) legs.push({ mode: 'car', pts: cp });
+  const wl = walkPts.reduce((a, p, i) => i ? a + Math.hypot(p[0] - walkPts[i - 1][0], p[1] - walkPts[i - 1][1]) : 0, 0);
+  if (walkPts.length > 1 && wl > 15) {
+    if (cp.length) { const l = cp[cp.length - 1]; if (Math.hypot(walkPts[0][0] - l[0], walkPts[0][1] - l[1]) > 0.5) walkPts.unshift([l[0], l[1], -1]); }
+    legs.push({ mode: 'walk', pts: walkPts });
+  }
+  if (!legs.length) return { err: 'Jsi přímo u cíle.' };
+  return finishRoute(legs, total);
+}
+function finishRoute(legs, total) {
+  for (const L of legs) {
+    L.cum = [0]; for (let j = 1; j < L.pts.length; j++) L.cum.push(L.cum[j - 1] + Math.hypot(L.pts[j][0] - L.pts[j - 1][0], L.pts[j][1] - L.pts[j - 1][1]));
+    L.len = L.cum[L.cum.length - 1];
+    let t = 0, up = 0, byK = {};
+    for (let j = 1; j < L.pts.length; j++) {
+      const d = L.cum[j] - L.cum[j - 1], k = L.pts[j][2], h0 = hAt(L.pts[j - 1][0], L.pts[j - 1][1]), h1 = hAt(L.pts[j][0], L.pts[j][1]);
+      if (h1 > h0) up += h1 - h0;
+      byK[k] = (byK[k] || 0) + d;
+      if (L.mode === 'car') t += d / ((k >= 0 ? RCLS[k].car : OFFROAD_CAR) * 0.72 / 3.6);
+      else { const sl = (h1 - h0) / Math.max(d, 0.1); t += d / ((k >= 0 ? 6 : WALK_OFF * 1.4) / 3.6 * Math.exp(-3.5 * Math.abs(sl + 0.05))); }
+    }
+    Object.assign(L, { t, up, byK });
+  }
+  return { legs, total };
+}
+
+// ---------- zobrazení trasy ----------
+let route = null;        // {target, from, mode, res, obj}
+let routeObj = null, routeMats = [];
+function drawRoute() {
+  if (routeObj) { scene.remove(routeObj); routeObj.traverse(o => { o.geometry?.dispose(); o.material?.dispose(); }); routeObj = null; routeMats = []; }
+  const res = route?.res; if (!res?.legs) { compose(); dirty = true; return; }
+  routeObj = new THREE.Group();
+  for (const L of res.legs) {
+    const line = [];
+    for (let j = 1; j < L.pts.length; j++) {
+      const [x0, y0] = L.pts[j - 1], [x1, y1] = L.pts[j], n = Math.max(1, Math.ceil(Math.hypot(x1 - x0, y1 - y0) / 4));
+      for (let q = j === 1 ? 0 : 1; q <= n; q++) { const x = x0 + (x1 - x0) * q / n, y = y0 + (y1 - y0) * q / n; line.push(x - HALF, wy(hAt(x, y)) + (drv.on ? 0.5 : 1.6), HALF - y); }
+    }
+    if (line.length < 6) continue;
+    const car = L.mode === 'car';
+    // přes stromy a kopce průsvitně, jinak plně
+    for (const [w, c, dt, op] of [[car ? 9 : 8, 0x10233a, true, 1], [car ? 5.5 : 4.5, car ? 0x2f8cff : 0xffd23f, true, 1], [car ? 4 : 3.5, car ? 0x2f8cff : 0xffd23f, false, 0.45]]) {
+      if (drv.on && !dt) continue;   // při jízdě jen čára na cestě
+      const lg = new LineGeometry(); lg.setPositions(line);
+      const lm = new LineMaterial({ color: c, linewidth: w, transparent: op < 1, opacity: op, depthTest: dt, dashed: !car && c !== 0x10233a, dashSize: 5, gapSize: 3.5 });
+      if (c === 0x10233a) lm.depthWrite = false;
+      const l = new Line2(lg, lm); l.computeLineDistances(); l.raycast = () => { }; l.renderOrder = dt ? (c === 0x10233a ? 5 : 6) : 7;
+      routeMats.push(lm); routeObj.add(l);
+    }
+  }
+  // parkoviště a start
+  const P = res.legs.find(l => l.mode === 'car');
+  if (P && res.legs.length > 1) routeObj.add(makeSign('P', '#2f6fd6', P.pts[P.pts.length - 1]));
+  const s0 = res.legs[0].pts[0]; routeObj.add(makeSign(res.legs[0].mode === 'car' ? '🚗' : '🚶', '#1e7d46', s0));
+  scene.add(routeObj); compose(); dirty = true;
+}
+function makeSign(txt, col, p) {
+  const cv = document.createElement('canvas'); cv.width = cv.height = 64; const c = cv.getContext('2d');
+  c.fillStyle = col; c.beginPath(); c.arc(32, 32, 28, 0, 7); c.fill(); c.lineWidth = 5; c.strokeStyle = '#fff'; c.stroke();
+  c.fillStyle = '#fff'; c.font = 'bold 34px Barlow, sans-serif'; c.textAlign = 'center'; c.textBaseline = 'middle'; c.fillText(txt, 32, 34);
+  const t = new THREE.CanvasTexture(cv); t.colorSpace = THREE.SRGBColorSpace;
+  const sp = new THREE.Sprite(new THREE.SpriteMaterial({ map: t, depthTest: false, sizeAttenuation: false }));
+  sp.scale.set(0.05, 0.05, 1); sp.position.copy(toW(p[0], p[1], 6)); sp.renderOrder = 9; sp.raycast = () => { };
+  return sp;
+}
+const fmtKm = m => m < 950 ? Math.round(m / 10) * 10 + ' m' : (m / 1000).toFixed(1).replace('.', ',') + ' km';
+const fmtMin = s => s < 90 ? '1 min' : s < 3600 ? Math.round(s / 60) + ' min' : Math.floor(s / 3600) + ' h ' + Math.round(s % 3600 / 60) + ' min';
+
+function openRoute(target) {
+  route = { target, from: store.get('rFrom', 'silnice'), mode: store.get('rMode', 'car'), res: null };
+  if (route.from !== 'silnice') route.from = 'silnice';
+  calcRoute();
+}
+function calcRoute() {
+  const from = route.from === 'silnice' ? 'silnice' : route.from.pt;
+  route.res = planRoute(from, route.target, route.mode);
+  drawRoute(); renderRoute();
+  if (route.res.legs) {
+    let x0 = Infinity, x1 = -Infinity, y0 = Infinity, y1 = -Infinity;
+    for (const L of route.res.legs) for (const [x, y] of L.pts) { x0 = Math.min(x0, x); x1 = Math.max(x1, x); y0 = Math.min(y0, y); y1 = Math.max(y1, y); }
+    if (!drv.on) flyTo((x0 + x1) / 2, (y0 + y1) / 2, Math.max(700, Math.hypot(x1 - x0, y1 - y0) * 1.5), 0.7);
+  }
+}
+function closeRoute() { route = null; drawRoute(); if (selected && devices.get(selected)) renderDetail(); else closeDetail(); }
+function renderRoute() {
+  if (!route) return;
+  const el = $('#detail'), r = route.res, t = route.target;
+  const opts = [...devices.values()].filter(d => d.id !== t.id).sort((a, b) => (a.nazev || '').localeCompare(b.nazev || '', 'cs'))
+    .map(d => `<option value="d:${esc(d.id)}" ${route.from?.id === d.id ? 'selected' : ''}>${esc(d.nazev || TYPES[d.typ]?.n)}</option>`).join('');
+  let body = '';
+  if (r?.err) body = `<p class="note" style="color:var(--bad)">${esc(r.err)}</p>`;
+  else if (r?.legs) {
+    const rows = r.legs.map(L => {
+      const ks = Object.entries(L.byK).filter(([, m]) => m > 40).sort((a, b) => b[1] - a[1]).map(([k, m]) => `${k < 0 ? (L.mode === 'car' ? 'terénem' : 'mimo cestu') : RCLS[k].n} ${fmtKm(m)}`).join(', ');
+      return `<dt>${L.mode === 'car' ? '🚗 Autem' : '🚶 Pěšky'}</dt><dd><b>${fmtKm(L.len)}</b> · ${fmtMin(L.t)}${L.mode === 'walk' && L.up > 4 ? ` · ↗ ${Math.round(L.up)} m` : ''}<br><small class="note">${esc(ks)}</small></dd>`;
+    }).join('');
+    const tot = r.legs.reduce((a, L) => a + L.t, 0) + (r.legs.length > 1 ? 45 : 0);
+    const park = r.legs.length > 1 && r.legs[0].mode === 'car';
+    body = `<dl class="kv">${rows}<dt>Celkem</dt><dd><b>${fmtMin(tot)}</b></dd></dl>
+     ${park ? `<p class="note">Auto nech u modrého <b>P</b>, dál pěšky (žlutá čárkovaná).</p>` : ''}
+     <div class="acts" style="margin-top:8px"><button class="btn acc" id="rPlay">▶ Projet ve 3D</button><button class="btn" id="rDrive">${r.legs[0].mode === 'car' ? 'Řídit sám' : 'Jít sám'}</button></div>`;
+  }
+  el.innerHTML = `<header style="background:#24533d"><h2></h2><p>Trasa autem nebo pěšky</p><button class="x" aria-label="Zavřít">×</button></header>
+  <div class="body">
+   <div class="seg" id="rMode"><button data-m="car" aria-pressed="${route.mode === 'car'}">🚗 Autem + pěšky</button><button data-m="walk" aria-pressed="${route.mode === 'walk'}">🚶 Jen pěšky</button></div>
+   <label class="f">Odkud<select id="rFrom"><option value="silnice" ${route.from === 'silnice' ? 'selected' : ''}>Od nejbližší silnice (nejrychleji)</option><option value="mapa" ${route.from?.kind === 'mapa' ? 'selected' : ''}>${route.from?.kind === 'mapa' ? 'Z vybraného místa na mapě' : 'Vybrat místo na mapě…'}</option>${opts ? `<optgroup label="Od zařízení">${opts}</optgroup>` : ''}</select></label>
+   <div style="margin-top:10px">${body}</div>
+   <p class="note" style="margin-top:10px">Časy jsou orientační. Autem jen po silnicích a lesních cestách, průseky pěšky. Závory a rozbité úseky zakresli v Nástrojích → Jízda a chůze, trasy se jim pak vyhnou.</p>
+  </div>`;
+  el.querySelector('h2').textContent = 'Cesta k: ' + (t.name || 'cíl');
+  detailOn(true);
+  el.querySelector('.x').onclick = closeRoute;
+  for (const b of el.querySelectorAll('#rMode button')) b.onclick = () => { route.mode = b.dataset.m; store.set('rMode', route.mode); calcRoute(); };
+  el.querySelector('#rFrom').onchange = e => {
+    const v = e.target.value;
+    if (v === 'silnice') { route.from = 'silnice'; calcRoute(); }
+    else if (v === 'mapa') startMode('routeFrom');
+    else { const d = devices.get(v.slice(2)); if (d) { route.from = { kind: 'dev', id: d.id, pt: { x: d.loc.x, y: d.loc.y } }; calcRoute(); } }
+  };
+  el.querySelector('#rPlay')?.addEventListener('click', () => startDrive({ route: r, auto: true }));
+  el.querySelector('#rDrive')?.addEventListener('click', () => startDrive({ route: r, auto: false }));
+}
+
+// ---------- závory a neprůjezdné úseky ----------
+const barriers = new Map();
+const barGroup = new THREE.Group(); scene.add(barGroup);
+function barLoc(b) { return { x: b.sx - META.x0, y: b.sy - META.y0 }; }
+function makeBarrier(b) {
+  const g = new THREE.Group(), l = barLoc(b);
+  const red = new THREE.MeshLambertMaterial({ color: 0xc8261e });
+  if (b.typ === 'zavora') {
+    g.add(bx(0.18, 1.1, 0.18, MAT.dark, -2.4, 0.55, 0)); g.add(bx(0.18, 1.1, 0.18, MAT.dark, 2.4, 0.55, 0));
+    for (let i = 0; i < 6; i++) g.add(bx(0.8, 0.12, 0.12, i % 2 ? MAT.white : red, -2 + i * 0.8, 1.0, 0));
+  } else {
+    for (const x of [-1.6, 0, 1.6]) { g.add(bx(1.2, 0.35, 0.1, red, x, 0.7, 0)); g.add(bx(1.2, 0.2, 0.1, MAT.white, x, 0.45, 0)); g.add(bx(0.08, 0.8, 0.08, MAT.dark, x - 0.5, 0.4, 0)); g.add(bx(0.08, 0.8, 0.08, MAT.dark, x + 0.5, 0.4, 0)); }
+  }
+  g.position.copy(toW(l.x, l.y, -0.05));
+  const sn = NET && nearestRoad(l.x, l.y, 30);
+  if (sn) { const e = NET.E[sn.e], a = pointOn(e, Math.max(0, sn.s - 2)), c = pointOn(e, Math.min(e.len, sn.s + 2)); g.rotation.y = Math.atan2(c[1] - a[1], c[0] - a[0]); }
+  g.traverse(o => { o.userData.barId = b.id; });
+  return g;
+}
+function upsertBarrier(id, data) {
+  const old = barriers.get(id); if (old) barGroup.remove(old.obj);
+  const b = { ...data, id }; b.obj = makeBarrier(b); barGroup.add(b.obj);
+  b.pin = old?.pin || (() => {
+    const el = document.createElement('button'); el.className = 'pin bar'; el.type = 'button'; el.innerHTML = '<b>⛔</b><span></span>';
+    el.addEventListener('click', e => { e.stopPropagation(); const x = barriers.get(id); if (x && canWrite && db && !drv.on) barrierDialog(x); });
+    pinsEl.appendChild(el); return el;
+  })();
+  b.pin.querySelector('span').textContent = b.typ === 'zavora' ? 'Závora' : 'Neprůjezdné';
+  b.pin.title = b.pozn || '';
+  barriers.set(id, b);
+}
+function removeBarrier(id) { const b = barriers.get(id); if (!b) return; barGroup.remove(b.obj); b.pin?.remove(); barriers.delete(id); }
+function updateBlocked() {
+  if (!NET) return;
+  NET.blocked = new Set();
+  for (const b of barriers.values()) { const l = barLoc(b), sn = nearestRoad(l.x, l.y, 25); if (sn) NET.blocked.add(sn.e); }
+  for (const b of barriers.values()) { barGroup.remove(b.obj); b.obj = makeBarrier(b); barGroup.add(b.obj); }
+  const n = barriers.size, el = $('#barInfo');
+  if (el) el.textContent = n ? `Zakresleno: ${[...barriers.values()].filter(b => b.typ === 'zavora').length} závor, ${[...barriers.values()].filter(b => b.typ !== 'zavora').length} neprůjezdných úseků. Kliknutím na ně v mapě je upravíš nebo smažeš.` : 'Zatím žádné závory ani neprůjezdné úseky.';
+  if (route) calcRoute();
+  dirty = true;
+}
+function barrierDialog(b, at) {
+  const isNew = !b;
+  modal(`<h2 style="font-size:24px">${isNew ? 'Nová překážka na cestě' : 'Překážka na cestě'}</h2>
+   <div class="seg" id="bTyp" style="margin:10px 0"><button data-t="zavora" aria-pressed="${!b || b.typ === 'zavora'}">Závora</button><button data-t="neprujezdne" aria-pressed="${b?.typ === 'neprujezdne'}">Neprůjezdné autem</button></div>
+   <label class="f">Poznámka<input type="text" id="bPozn" placeholder="např. klíč má hospodář, za deště bláto"></label>
+   <p class="note">Trasy autem tímhle úsekem nepovedou, pěšky ano.</p>
+   <div class="row" style="margin-top:12px"><button class="btn acc" id="bOk">${isNew ? 'Uložit' : 'Uložit změny'}</button>${!isNew ? '<button class="btn danger" id="bRm">Smazat</button>' : ''}<button class="btn" data-close>Zrušit</button></div>`, m => {
+    let typ = b?.typ || 'zavora';
+    m.querySelector('#bPozn').value = b?.pozn || '';
+    for (const x of m.querySelectorAll('#bTyp button')) x.onclick = () => { typ = x.dataset.t; for (const y of m.querySelectorAll('#bTyp button')) y.setAttribute('aria-pressed', y === x); };
+    m.querySelector('#bOk').onclick = async () => {
+      const data = { typ, pozn: m.querySelector('#bPozn').value.trim().slice(0, 300), upraveno: Date.now(), upravil: await myId() };
+      try {
+        if (isNew) { const ll = toWGS(at.x, at.y); await db.collection('zavory').add({ ...data, sx: +(at.x + META.x0).toFixed(2), sy: +(at.y + META.y0).toFixed(2), lat: +ll.lat.toFixed(7), lon: +ll.lon.toFixed(7) }); }
+        else await db.doc('zavory/' + b.id).set({ sx: b.sx, sy: b.sy, lat: b.lat, lon: b.lon, ...data });
+      } catch (e) { alertMsg(e); }
+      closeModal();
+    };
+    m.querySelector('#bRm')?.addEventListener('click', async () => { try { await db.doc('zavory/' + b.id).delete(); } catch (e) { alertMsg(e); } closeModal(); });
+  });
+}
+function pickBarrier(cx, cy) {
+  const r = canvas.getBoundingClientRect();
+  ray.setFromCamera(new THREE.Vector2((cx - r.left) / r.width * 2 - 1, -(cy - r.top) / r.height * 2 + 1), camera);
+  const hit = ray.intersectObjects(barGroup.children, true)[0];
+  if (hit) return barriers.get(hit.object.userData.barId);
+  const g = pickGround(cx, cy); if (!g) return null;
+  const tol = camera.position.distanceTo(toW(g.x, g.y)) * 0.012 + 3;
+  for (const b of barriers.values()) { const l = barLoc(b); if (Math.hypot(l.x - g.x, l.y - g.y) < tol) return b; }
+  return null;
+}
+
+// ---------- jízda autem a chůze ----------
+const drv = {
+  on: false, mode: 'car', x: 0, y: 0, h: 0, v: 0, steer: 0, cam: 'chase', look: 0, pitch: -0.04, keys: new Set(), pad: new Set(),
+  car: null, carX: 0, carY: 0, carH: 0, auto: false, warp: 1, legs: null, leg: 0, s: 0, msgT: 0, yS: 0, end: null, saved: null,
+};
+let treeGrid = null;
+function buildTreeGrid() {
+  if (!TREES) return null;
+  const GS = 8, m = new Map();
+  for (let i = 0; i < TREES.x.length; i++) {
+    const x = TREES.x[i], y = TREES.y[i];
+    if (treeHidden(x, y)) continue;
+    const k = Math.floor(x / GS) * 10000 + Math.floor(y / GS);
+    let a = m.get(k); if (!a) m.set(k, a = []); a.push(i);
+  }
+  return { GS, m };
+}
+// náraz do stromu při přesunu z (x0,y0) do (x,y): jen když se ke kmeni přibližuju – od stromu se dá vždycky odcouvat
+function hitTree(x, y, R, x0 = null, y0 = null) {
+  if (!TREES) return false;
+  if (!treeGrid) treeGrid = buildTreeGrid();
+  const { GS, m } = treeGrid, cx = Math.floor(x / GS), cy = Math.floor(y / GS);
+  for (let a = -1; a <= 1; a++) for (let b = -1; b <= 1; b++) {
+    const ids = m.get((cx + a) * 10000 + cy + b); if (!ids) continue;
+    for (const i of ids) { const tr = Math.max(0.18, Math.min(0.45, TREES.h[i] * 0.014)) + R, dx = TREES.x[i] - x, dy = TREES.y[i] - y, d2 = dx * dx + dy * dy; if (d2 < tr * tr && (x0 === null || d2 < (TREES.x[i] - x0) ** 2 + (TREES.y[i] - y0) ** 2 - 1e-6)) return true; }
+  }
+  return false;
+}
+function makeCar() {
+  const g = new THREE.Group();
+  const paint = new THREE.MeshLambertMaterial({ color: 0x3f5a3c }), black = new THREE.MeshLambertMaterial({ color: 0x1a1c1d });
+  const glass = new THREE.MeshLambertMaterial({ color: 0x28343c }), chrome = new THREE.MeshLambertMaterial({ color: 0xb9bdbf });
+  const lamp = new THREE.MeshBasicMaterial({ color: 0xfff6d8 }), tail = new THREE.MeshBasicMaterial({ color: 0xb3241c });
+  g.add(bx(1.84, 0.78, 4.45, paint, 0, 0.86, 0));                 // karoserie
+  g.add(bx(1.9, 0.3, 4.5, black, 0, 0.52, 0));                    // spodek a prahy
+  g.add(bx(1.7, 0.66, 2.55, glass, 0, 1.58, -0.3));               // okna
+  g.add(bx(1.76, 0.12, 2.5, paint, 0, 1.94, -0.33));              // střecha
+  g.add(bx(0.12, 0.62, 2.0, paint, 0.82, 1.56, -0.3)); g.add(bx(0.12, 0.62, 2.0, paint, -0.82, 1.56, -0.3));
+  g.add(bx(1.5, 0.06, 1.6, black, 0, 2.03, -0.4));                // střešní nosič
+  g.add(bx(1.95, 0.22, 0.25, black, 0, 0.62, 2.25)); g.add(bx(1.95, 0.22, 0.25, black, 0, 0.62, -2.25));   // nárazníky
+  g.add(bx(0.34, 0.14, 0.05, lamp, 0.62, 1.0, 2.23)); g.add(bx(0.34, 0.14, 0.05, lamp, -0.62, 1.0, 2.23));
+  g.add(bx(0.22, 0.16, 0.05, tail, 0.78, 1.02, -2.23)); g.add(bx(0.22, 0.16, 0.05, tail, -0.78, 1.02, -2.23));
+  g.add(bx(0.9, 0.18, 0.04, chrome, 0, 0.95, 2.24));
+  const wg = new THREE.CylinderGeometry(0.4, 0.4, 0.3, 16); wg.rotateZ(Math.PI / 2);
+  const wheels = [];
+  for (const [x, z] of [[0.86, 1.4], [-0.86, 1.4], [0.86, -1.35], [-0.86, -1.35]]) { const w = new THREE.Mesh(wg, black); w.position.set(x, 0.4, z); g.add(w); wheels.push(w); }
+  g.userData.wheels = wheels;
+  g.traverse(o => { o.raycast = () => { }; });
+  return g;
+}
+const surfaceAt = (x, y) => { const sn = nearestRoad(x, y, 8); return sn && sn.d < RCLS[sn.k].w + 1.2 ? sn.k : -1; };
+function placeCar(x, y, h, dt = 0) {
+  const c = drv.car, f = [Math.sin(h), Math.cos(h)], r = [Math.cos(h), -Math.sin(h)];
+  const W = (px, py) => new THREE.Vector3(px - HALF, wy(hAt(px, py)), HALF - py);
+  const pf = W(x + f[0] * 1.4, y + f[1] * 1.4), pb = W(x - f[0] * 1.4, y - f[1] * 1.4), pr = W(x + r[0] * 0.9, y + r[1] * 0.9), pl = W(x - r[0] * 0.9, y - r[1] * 0.9);
+  const fw = pf.clone().sub(pb).normalize(), sd = pr.clone().sub(pl).normalize();
+  sd.y *= 0.35;   // cesty bývají napříč rovné – náklon do strany jen naznačit
+  sd.sub(fw.clone().multiplyScalar(sd.dot(fw))).normalize();
+  const up = new THREE.Vector3().crossVectors(fw, sd);
+  if (up.y < 0) up.negate();
+  const xAxis = new THREE.Vector3().crossVectors(up, fw);
+  c.quaternion.setFromRotationMatrix(new THREE.Matrix4().makeBasis(xAxis, up, fw));
+  const yT = (pf.y + pb.y + pr.y + pl.y) / 4;
+  c.position.set(x - HALF, dt ? c.position.y + (yT - c.position.y) * Math.min(1, dt * 12) : yT, HALF - y);
+  for (const w of c.userData.wheels) w.rotation.x += drv.v * dt / 0.4;
+}
+function startDrive({ route: r = null, auto = false, at = null, mode = 'car' } = {}) {
+  if (fp.on) exitFP();
+  if (!NET) return;
+  drv.legs = r?.legs || null; drv.leg = 0; drv.s = 0; drv.auto = auto && !!drv.legs; drv.warp = 1;
+  drv.end = r && route ? route.target : null;
+  drv.mode = drv.legs ? drv.legs[0].mode : mode;
+  let x, y, h = 0;
+  if (drv.legs) { const L = drv.legs[0]; [x, y] = L.pts[0]; const q = L.pts[Math.min(L.pts.length - 1, 1)]; h = Math.atan2(q[0] - x, q[1] - y); }
+  else {
+    const sn = drv.mode === 'car' ? (nearestRoad(at.x, at.y, 300, carOk) || nearestRoad(at.x, at.y, Infinity, carOk)) : null;
+    if (sn) { x = sn.x; y = sn.y; const e = NET.E[sn.e], a = pointOn(e, Math.max(0, sn.s - 3)), b = pointOn(e, Math.min(e.len, sn.s + 3)); h = Math.atan2(b[0] - a[0], b[1] - a[1]); }
+    else { x = at.x; y = at.y; }
+  }
+  Object.assign(drv, { on: true, x, y, h, v: 0, steer: 0, look: 0, pitch: -0.04, cam: drv.mode === 'car' ? 'chase' : 'eyes' });
+  drv.saved = { pos: camera.position.clone(), tgt: controls.target.clone(), fov: camera.fov };
+  controls.enabled = false; anim = null;
+  if (!drv.car) { drv.car = makeCar(); scene.add(drv.car); }
+  drv.hasCar = drv.mode === 'car'; drv.car.visible = drv.hasCar; drv.carX = x; drv.carY = y; drv.carH = h;
+  if (drv.mode === 'car') placeCar(x, y, h); else drv.car.visible = false;
+  camera.near = 0.3; camera.fov = 62; camera.updateProjectionMatrix();
+  document.body.classList.add('drvon'); detailOn(false); if (isMobile) closeSheet();
+  $('#drvbar').classList.add('on'); $('#drvpad').classList.toggle('on', true);
+  drvUI(); drv.camInit = true; if (route) drawRoute(); dirty = true;
+}
+function exitDrive() {
+  if (!drv.on) return;
+  drv.on = false; drv.keys.clear(); drv.pad.clear();
+  if (drv.car) drv.car.visible = false;
+  camera.position.copy(drv.saved.pos); controls.target.copy(drv.saved.tgt); camera.fov = drv.saved.fov; camera.near = 2; camera.updateProjectionMatrix();
+  camera.lookAt(controls.target); controls.enabled = true;
+  document.body.classList.remove('drvon'); $('#drvbar').classList.remove('on'); $('#drvpad').classList.remove('on');
+  if (route) { drawRoute(); renderRoute(); } else if (selected) detailOn(true);
+  dirty = true;
+}
+function drvMsg(t, ms = 2600) { const el = $('#drvmsg'); el.textContent = t; el.classList.add('on'); drv.msgT = performance.now() + ms; }
+function drvUI() {
+  const car = drv.mode === 'car';
+  $('#dvMode').textContent = car ? 'Vystoupit' : (drv.hasCar && Math.hypot(drv.x - drv.carX, drv.y - drv.carY) < 8 ? 'Nastoupit' : 'Přivolat auto');
+  $('#dvCam').hidden = !car;
+  $('#dvCam').textContent = drv.cam === 'chase' ? 'Z kabiny' : 'Zezadu';
+  $('#dvAuto').hidden = !drv.legs;
+  $('#dvAuto').textContent = drv.auto ? '⏸ Zastavit' : '▶ Po trase';
+  $('#dvWarp').hidden = !drv.auto;
+  $('#dvWarp').textContent = '×' + drv.warp;
+  $('#padUp').textContent = car ? 'Plyn' : '▲';
+  $('#padDn').textContent = car ? 'Brzda' : '▼';
+  $('#dvHelp').textContent = car ? 'W/↑ plyn · S/↓ brzda a couvání · A D/← → zatáčení · C kamera · E vystoupit · myší rozhlížení' : 'W/↑ vpřed · S/↓ vzad · A D/← → otáčení · Shift běh · E k autu · myší rozhlížení';
+}
+function legAt(L, s) {
+  let j = 1; while (j < L.pts.length - 1 && L.cum[j] < s) j++;
+  const t = Math.max(0, Math.min(1, (s - L.cum[j - 1]) / ((L.cum[j] - L.cum[j - 1]) || 1)));
+  return { x: L.pts[j - 1][0] + (L.pts[j][0] - L.pts[j - 1][0]) * t, y: L.pts[j - 1][1] + (L.pts[j][1] - L.pts[j - 1][1]) * t, k: L.pts[j][2] };
+}
+function nearestS(L, x, y) {
+  let best = 0, bd = Infinity;
+  for (let j = 1; j < L.pts.length; j++) {
+    const [x0, y0] = L.pts[j - 1], [x1, y1] = L.pts[j], dx = x1 - x0, dy = y1 - y0, L2 = dx * dx + dy * dy || 1e-9;
+    const t = Math.max(0, Math.min(1, ((x - x0) * dx + (y - y0) * dy) / L2)), d = Math.hypot(x - x0 - dx * t, y - y0 - dy * t);
+    if (d < bd) { bd = d; best = L.cum[j - 1] + Math.sqrt(L2) * t; }
+  }
+  return { s: best, d: bd };
+}
+const angDiff = (a, b) => { let d = a - b; while (d > Math.PI) d -= 2 * Math.PI; while (d < -Math.PI) d += 2 * Math.PI; return d; };
+function stepAuto(dt) {
+  const L = drv.legs[drv.leg], car = L.mode === 'car';
+  const ahead = (d) => legAt(L, Math.min(L.len, drv.s + d));
+  // rychlost: podle cesty, zatáček a konce úseku
+  const p0 = legAt(L, drv.s), p1 = ahead(12), p2 = ahead(30);
+  const turn = Math.abs(angDiff(Math.atan2(p2.x - p1.x, p2.y - p1.y), Math.atan2(p1.x - p0.x, p1.y - p0.y)));
+  let vt = car ? (p1.k >= 0 ? RCLS[p1.k].car : OFFROAD_CAR) / 3.6 : (p1.k >= 0 ? 5.2 : 3.6) / 3.6;
+  if (car) vt = Math.min(vt, Math.sqrt(2.6 * 18 / Math.max(turn, 0.05)), Math.sqrt(2 * 2.5 * Math.max(0, L.len - drv.s)) + 0.3);
+  const a = car ? (vt > drv.v ? 2.2 : 4) : 3;
+  drv.v += Math.max(-a * dt, Math.min(a * dt, vt - drv.v));
+  drv.s = Math.min(L.len, drv.s + drv.v * dt);
+  const p = legAt(L, drv.s), q = ahead(car ? 6 + drv.v * 0.6 : 3);
+  drv.x = p.x; drv.y = p.y;
+  if (Math.hypot(q.x - p.x, q.y - p.y) > 0.3) { const hd = Math.atan2(q.x - p.x, q.y - p.y); drv.h += angDiff(hd, drv.h) * Math.min(1, dt * (car ? 5 : 3)); }
+  if (drv.s >= L.len - 0.05) {
+    if (drv.leg < drv.legs.length - 1) {
+      drv.leg++; drv.s = 0; drv.v = 0;
+      const nx = drv.legs[drv.leg];
+      if (car && nx.mode === 'walk') { drv.carX = drv.x; drv.carY = drv.y; drv.carH = drv.h; drv.mode = 'walk'; drv.cam = 'eyes'; drv.look = 0; drv.camInit = true; drvMsg(`Auto zaparkováno, dál pěšky ${fmtKm(nx.len)}.`); drvUI(); }
+    } else {
+      drv.auto = false; drv.v = 0; drvUI(); arrive();
+    }
+  }
+}
+function arrive() {
+  const t = drv.end;
+  const d = t?.id && devices.get(t.id);
+  const el = $('#drvmsg');
+  el.innerHTML = ''; el.classList.add('on'); drv.msgT = performance.now() + 15000;
+  const s = document.createElement('span'); s.textContent = `Jsi u cíle${t?.name ? ': ' + t.name : ''}.`; el.appendChild(s);
+  if (d && TYPES[d.typ]?.dir) { const b = document.createElement('button'); b.className = 'btn small acc'; b.textContent = 'Vylézt nahoru'; b.onclick = () => { exitDrive(); enterFP(d); }; el.appendChild(b); }
+}
+const KEYMAP = { KeyW: 'up', ArrowUp: 'up', KeyS: 'dn', ArrowDown: 'dn', KeyA: 'lt', ArrowLeft: 'lt', KeyD: 'rt', ArrowRight: 'rt', Space: 'brake', ShiftLeft: 'run', ShiftRight: 'run' };
+addEventListener('keydown', e => {
+  if (!drv.on || e.target.closest?.('input,textarea,select')) return;
+  const k = KEYMAP[e.code];
+  if (k) { e.preventDefault(); drv.keys.add(k); if (drv.auto && k !== 'run') { drv.auto = false; drvUI(); } return; }
+  if (e.code === 'KeyC' && drv.mode === 'car') $('#dvCam').click();
+  if (e.code === 'KeyE') $('#dvMode').click();
+});
+addEventListener('keyup', e => { const k = KEYMAP[e.code]; if (k) drv.keys.delete(k); });
+addEventListener('blur', () => drv.keys.clear());
+const inp = k => drv.keys.has(k) || drv.pad.has(k);
+function stepDrive(dt) {
+  if (drv.auto) {
+    const n = Math.max(1, Math.ceil(dt * drv.warp / 0.05)); for (let i = 0; i < n && drv.auto; i++) stepAuto(dt * drv.warp / n);
+  } else if (drv.mode === 'car') {
+    const surf = surfaceAt(drv.x, drv.y), vmax = (surf >= 0 ? RCLS[surf].car || 10 : OFFROAD_CAR) / 3.6;
+    const thr = inp('up') ? 1 : 0, brk = inp('dn') ? 1 : 0, st = (inp('rt') ? 1 : 0) - (inp('lt') ? 1 : 0);
+    drv.steer += (st - drv.steer) * Math.min(1, dt * 5);
+    let a = 0;
+    if (thr) a = drv.v < vmax ? 3.0 * (1 - Math.max(0, drv.v) / (vmax * 1.05)) + 0.4 : -2;
+    if (brk) a = drv.v > 0.3 ? -8 : (drv.v > -4 ? -2.2 : 0);
+    if (!thr && !brk) a = -Math.sign(drv.v) * Math.min(Math.abs(drv.v) / dt, 1.2 + (surf < 0 ? 1.5 : 0));
+    if (inp('brake')) a = -Math.sign(drv.v) * Math.min(Math.abs(drv.v) / dt, 9);
+    if (drv.v > vmax + 0.5) a = Math.min(a, -2.5);
+    if (drv.v < -4.5) a = Math.max(a, 3);   // couvání jen pomalu
+    // sklon (skutečný, bez převýšení)
+    const f = [Math.sin(drv.h), Math.cos(drv.h)], sl = (hAt(drv.x + f[0] * 2, drv.y + f[1] * 2) - hAt(drv.x - f[0] * 2, drv.y - f[1] * 2)) / 4;
+    a -= 9.81 * sl * 0.7;
+    drv.v += a * dt;
+    if (Math.abs(drv.v) < 0.05 && !thr && !brk) drv.v = 0;
+    const ang = drv.steer * 0.6 / (1 + Math.abs(drv.v) / 9);
+    drv.h += drv.v / 2.7 * Math.tan(ang) * dt;
+    const nx = drv.x + Math.sin(drv.h) * drv.v * dt, ny = drv.y + Math.cos(drv.h) * drv.v * dt;
+    const sg = Math.sign(drv.v || 1), ox = drv.x + Math.sin(drv.h) * sg * 1.6, oy = drv.y + Math.cos(drv.h) * sg * 1.6;
+    const fx = nx + Math.sin(drv.h) * sg * 1.6, fy = ny + Math.cos(drv.h) * sg * 1.6;
+    if (!inside(nx, ny)) { drv.v = 0; drvMsg('Tady model mapy končí.'); }
+    else if (surf < 0 && (hitTree(fx, fy, 0.95, ox, oy) || hitTree(nx, ny, 0.95, drv.x, drv.y))) { if (Math.abs(drv.v) > 1.5) drvMsg('Bum! Mezi stromy autem neprojedeš.'); drv.v = -drv.v * 0.15; }
+    else { drv.x = nx; drv.y = ny; }
+  } else {
+    const run = inp('run'), sp = (run ? 3.6 : 1.5) * (surfaceAt(drv.x, drv.y) >= 0 ? 1 : 0.8);
+    const mv = (inp('up') ? 1 : 0) - (inp('dn') ? 0.6 : 0), tr = (inp('rt') ? 1 : 0) - (inp('lt') ? 1 : 0);
+    drv.h += tr * 1.6 * dt;
+    drv.v += (mv * sp - drv.v) * Math.min(1, dt * 6);
+    const nx = drv.x + Math.sin(drv.h + drv.look) * drv.v * dt, ny = drv.y + Math.cos(drv.h + drv.look) * drv.v * dt;
+    if (inside(nx, ny) && !hitTree(nx, ny, 0.3, drv.x, drv.y)) { drv.x = nx; drv.y = ny; } else drv.v = 0;
+  }
+  // kamera; pohled se při jízdě sám vrací dopředu
+  if (!drv.drag && (drv.mode === 'car' || drv.auto) && Math.abs(drv.v) > 1.5) drv.look *= Math.exp(-dt * 1.2);
+  if (drv.mode === 'car') {
+    drv.carX = drv.x; drv.carY = drv.y; drv.carH = drv.h;
+    placeCar(drv.x, drv.y, drv.h, dt);
+    if (drv.cam === 'chase') {
+      const yaw = drv.h + drv.look, back = new THREE.Vector3(-Math.sin(yaw), 0, Math.cos(yaw));
+      const want = drv.car.position.clone().addScaledVector(back, 8); want.y += 3.1;
+      const l = fromW(want); want.y = Math.max(want.y, wy(hAt(l.x, l.y)) + 1.5);
+      if (drv.camInit) { camera.position.copy(want); drv.camInit = false; } else camera.position.lerp(want, 1 - Math.exp(-dt * (drv.auto ? drv.warp : 1) * 6));
+      const tgt = drv.car.position.clone().addScaledVector(back, -5); tgt.y += 1.4 - drv.pitch * 8;
+      camera.lookAt(tgt);
+    } else {
+      camera.position.copy(drv.car.localToWorld(new THREE.Vector3(0.38, 1.62, 0.25)));
+      const q = drv.car.quaternion.clone().multiply(new THREE.Quaternion().setFromEuler(new THREE.Euler(drv.pitch, Math.PI - drv.look, 0, 'YXZ')));
+      camera.quaternion.copy(q);
+    }
+  } else {
+    drv.car.visible = !!drv.hasCar;
+    const eye = toW(drv.x, drv.y, 1.7);
+    drv.yS = drv.camInit ? eye.y : drv.yS + (eye.y - drv.yS) * Math.min(1, dt * 10); drv.camInit = false;
+    camera.position.set(eye.x, drv.yS + (Math.abs(drv.v) > 0.3 ? Math.sin(performance.now() / 160) * 0.03 : 0), eye.z);
+    camera.rotation.order = 'YXZ'; camera.rotation.set(drv.pitch, -(drv.h + drv.look), 0);
+  }
+  // ukazatele
+  const kmh = Math.abs(drv.v) * 3.6;
+  const surf = surfaceAt(drv.x, drv.y);
+  $('#dvSpd').textContent = drv.mode === 'car' ? Math.round(kmh) + ' km/h' : (kmh < 0.5 ? 'stojíš' : kmh.toFixed(1).replace('.', ',') + ' km/h');
+  let info = surf >= 0 ? RCLS[surf].n : (drv.mode === 'car' ? 'terén' : 'mimo cestu');
+  if (drv.legs && drv.auto) { const L = drv.legs[drv.leg], rest = L.len - drv.s + drv.legs.slice(drv.leg + 1).reduce((a, l) => a + l.len, 0); info += ' · do cíle ' + fmtKm(rest); }
+  $('#dvInfo').textContent = info;
+  if (drv.msgT && performance.now() > drv.msgT) { $('#drvmsg').classList.remove('on'); drv.msgT = 0; }
+  dirty = true;
+}
+function bindDriveUI() {
+  $('#dvX').onclick = exitDrive;
+  $('#dvCam').onclick = () => { drv.cam = drv.cam === 'chase' ? 'cab' : 'chase'; drv.look = 0; drv.camInit = true; drvUI(); };
+  $('#dvMode').onclick = () => {
+    if (drv.mode === 'car') {
+      if (Math.abs(drv.v) > 1) { drvMsg('Nejdřív zastav.'); return; }
+      drv.mode = 'walk'; drv.auto = false; drv.v = 0;
+      const r = [Math.cos(drv.h), -Math.sin(drv.h)]; drv.x -= r[0] * 1.6; drv.y -= r[1] * 1.6; drv.look = 0; drv.camInit = true;
+    } else {
+      const d = Math.hypot(drv.x - drv.carX, drv.y - drv.carY);
+      if (d > 8 || !drv.hasCar) {   // přivolat auto na nejbližší cestu
+        const sn = nearestRoad(drv.x, drv.y, 300, carOk); if (!sn) { drvMsg('Autem sem nevede žádná cesta.'); return; }
+        const e = NET.E[sn.e], a = pointOn(e, Math.max(0, sn.s - 3)), b = pointOn(e, Math.min(e.len, sn.s + 3));
+        drv.carX = sn.x; drv.carY = sn.y; drv.carH = Math.atan2(b[0] - a[0], b[1] - a[1]);
+        if (sn.d > 15) drvMsg(`Auto stojí na nejbližší cestě, ${Math.round(sn.d)} m odsud.`);
+      }
+      drv.x = drv.carX; drv.y = drv.carY; drv.h = drv.carH; drv.mode = 'car'; drv.hasCar = true; drv.car.visible = true; drv.cam = 'chase'; drv.v = 0; drv.look = 0; drv.camInit = true; drv.auto = false;
+    }
+    if (drv.legs) { const i = drv.legs.findIndex(l => l.mode === drv.mode); if (i >= 0) { drv.leg = i; drv.s = nearestS(drv.legs[i], drv.x, drv.y).s; } }
+    drvUI();
+  };
+  $('#dvAuto').onclick = () => {
+    if (!drv.legs) return;
+    if (drv.auto) { drv.auto = false; drvUI(); return; }
+    // navázat na trasu z místa, kde zrovna jsem
+    let best = null;
+    drv.legs.forEach((L, i) => { if (L.mode !== drv.mode) return; const r = nearestS(L, drv.x, drv.y); if (!best || r.d < best.d) best = { ...r, i }; });
+    if (!best || best.d > 25) { drvMsg(drv.mode === 'car' ? 'Vrať se na trasu (modrá čára), pak pokračuj.' : 'Vrať se na trasu (žlutá čára), pak pokračuj.'); return; }
+    drv.leg = best.i; drv.s = best.s; drv.v = Math.max(0, drv.v); drv.auto = true; drvUI();
+  };
+  $('#dvWarp').onclick = () => { drv.warp = drv.warp === 1 ? 4 : drv.warp === 4 ? 16 : 1; drvUI(); };
+  for (const b of document.querySelectorAll('#drvpad button')) {
+    const k = b.dataset.k;
+    const on = e => { e.preventDefault(); b.setPointerCapture?.(e.pointerId); drv.pad.add(k); b.classList.add('down'); if (drv.auto) { drv.auto = false; drvUI(); } };
+    const off = () => { drv.pad.delete(k); b.classList.remove('down'); };
+    b.addEventListener('pointerdown', on); b.addEventListener('pointerup', off); b.addEventListener('pointercancel', off); b.addEventListener('lostpointercapture', off);
+    b.addEventListener('contextmenu', e => e.preventDefault());
+  }
+}
+
 // ---------- výhled (viditelnost z místa) ----------
 function computeViewshed(d) {
   const R = 600, l = d.loc, eye = (TYPES[d.typ]?.dir ? (+d.vyska || TYPES[d.typ].h) + 1.5 : 1.7);
@@ -926,9 +1611,13 @@ async function initDB() {
     status('on', `Sdíleno · ${devices.size} ${devices.size === 1 ? 'zařízení' : 'zařízení'}`);
     if (treeQueue.length) { refreshTreesNear(treeQueue); treeQueue = []; }
     renderList(); compose(); dirty = true;
-    if (selected && devices.get(selected) && !editing) renderDetail();
+    if (selected && devices.get(selected) && !editing && !route) renderDetail();
     restoreSelection();
   }, err => { clearTimeout(timer); status('off', 'Sdílená data nejsou dostupná'); });
+  db.collection('zavory').onSnapshot(snap => {
+    for (const ch of snap.docChanges()) { if (ch.type === 'removed') removeBarrier(ch.doc.id); else upsertBarrier(ch.doc.id, ch.doc.data()); }
+    updateBlocked();
+  }, () => { });
   db.doc('nastaveni/hranice').onSnapshot(s => {
     const d = s.exists ? s.data() : null;
     ownBoundary = d && Array.isArray(d.pts) ? (d.crs ? d.pts.map(([x, y]) => [x - META.x0, y - META.y0]) : d.pts) : null;
@@ -997,6 +1686,7 @@ addEventListener('claude:export', e => e.detail?.setRows?.('#list', visibleDevic
 // ---------- detail ----------
 let editing = null, logUnsub = null, logs = [];
 function select(id, fly) {
+  if (route) { route = null; drawRoute(); }
   selected = id; editing = null;
   const d = devices.get(id); if (!d) return;
   if (viewshed && viewshed.id !== id) viewshed = null;
@@ -1005,6 +1695,7 @@ function select(id, fly) {
   renderDetail(); compose(); dirty = true;
 }
 function closeDetail() {
+  if (route) { route = null; drawRoute(); }
   selected = null; editing = null; viewshed = null; detailOn(false);
   logUnsub?.(); logUnsub = null; compose(); dirty = true;
 }
@@ -1017,6 +1708,7 @@ function subscribeLog(id) {
   }, () => { });
 }
 function renderDetail() {
+  if (route) return renderRoute();
   const d = devices.get(selected); if (!d) return closeDetail();
   if (editing) return renderForm();
   const t = TYPES[d.typ] || TYPES.jine, ll = toWGS(d.loc.x, d.loc.y), alt = hAt(d.loc.x, d.loc.y), por = cAt(d.loc.x, d.loc.y);
@@ -1037,6 +1729,7 @@ function renderDetail() {
    <div class="acts">
     <button class="btn small" id="aVs" aria-pressed="${viewshed?.id === d.id}">Výhled odsud</button>
     <button class="btn small" id="aFp">Pohled z místa</button>
+    <button class="btn small" id="aRt">Cesta sem</button>
     <a class="btn small" style="text-decoration:none;display:grid;place-items:center" target="_blank" rel="noopener" href="https://mapy.cz/turisticka?source=coor&id=${ll.lon.toFixed(6)}%2C${ll.lat.toFixed(6)}&x=${ll.lon.toFixed(6)}&y=${ll.lat.toFixed(6)}&z=17">Navigovat (Mapy.cz)</a>
     <button class="btn small" id="aCp">Kopírovat GPS</button>
    </div>
@@ -1065,6 +1758,7 @@ function renderDetail() {
   };
   if (viewshed?.id === d.id) el.querySelector('#vsinfo').textContent = `Z výšky ${String((TYPES[d.typ]?.dir ? (+d.vyska || t.h) : 0) + 1.5).replace('.', ',')} m je do 600 m vidět na ${viewshed.ha.toFixed(1).replace('.', ',')} ha (oranžově). Výhled zastaví terén, koruny stromů a mladé husté porosty; pod korunami vzrostlého lesa je vidět asi 90 m mezi kmeny.`;
   el.querySelector('#aFp').onclick = () => enterFP(d);
+  el.querySelector('#aRt').onclick = () => openRoute({ x: d.loc.x, y: d.loc.y, name: d.nazev || t.n, id: d.id });
   el.querySelector('#aCp').onclick = async e => { try { await navigator.clipboard.writeText(fmtLL(ll)); e.target.textContent = 'Zkopírováno ✓'; } catch { e.target.textContent = fmtLL(ll); } };
   if (canWrite && db) {
     el.querySelector('#aEd').onclick = () => { editing = { ...stripDev(d) }; renderForm(); };
@@ -1217,6 +1911,9 @@ function startMode(m, arg) {
   const add = (label, fn, acc) => { const b = document.createElement('button'); b.className = 'btn' + (acc ? ' acc' : ''); b.textContent = label; b.onclick = fn; btns.appendChild(b); };
   if (m === 'add') { txt.textContent = 'Klikni do mapy, kde zařízení stojí.'; add('Zrušit', endMode); }
   if (m === 'move') { txt.textContent = 'Klikni na nové místo.'; add('Zrušit', endMode); }
+  if (m === 'routeFrom') { txt.textContent = 'Klikni, odkud vyrážíš.'; add('Zrušit', () => { endMode(); renderRoute(); }); }
+  if (m === 'drivePick') { txt.textContent = arg === 'car' ? 'Klikni, kde chceš nasednout – auto se postaví na nejbližší cestu.' : 'Klikni, odkud chceš jít.'; add('Zrušit', endMode); }
+  if (m === 'barrier') { txt.textContent = 'Klikni na cestu, kde je závora nebo neprůjezdný úsek.'; add('Hotovo', endMode); }
   if (m === 'measure') { draftPoly = { kind: 'measure', pts: [] }; txt.textContent = 'Klikej body trasy.'; add('Zpět', undoPt); add('Hotovo', endMode, true); }
   if (m === 'boundary') { draftPoly = { kind: 'boundary', pts: boundary ? boundary.map(p => [...p]) : [] }; txt.textContent = 'Klikej body hranice po obvodu.'; add('Zpět', undoPt); add('Uložit', saveBoundary, true); add('Zrušit', endMode); }
   hint.classList.add('on'); if (isMobile) closeSheet();
@@ -1345,12 +2042,24 @@ $('#bDel').onclick = () => modal(`<p>${officialBoundary() ? 'Zahodit upravenou h
   m.querySelector('#mYes').onclick = async () => { try { await db.doc('nastaveni/hranice').delete(); ownBoundary = null; pickBoundary(); boundaryInfo(); compose(); } catch (e) { alertMsg(e); } closeModal(); };
 });
 $('#measureBtn').onclick = () => startMode('measure');
+$('#bCar').onclick = () => { if (fp.on) exitFP(); closeDetail(); startMode('drivePick', 'car'); };
+$('#bWalk').onclick = () => { if (fp.on) exitFP(); closeDetail(); startMode('drivePick', 'walk'); };
+$('#bBar').onclick = () => { if (!db || !canWrite) { alertMsg(new Error('Bez připojení ke sdíleným datům nejde ukládat.')); return; } closeDetail(); startMode('barrier'); };
 const addFlow = () => { if (fp.on) exitFP(); closeDetail(); startMode('add'); };
 $('#addBtn').onclick = addFlow; $('#mAdd').onclick = addFlow;
-addEventListener('keydown', e => { if (e.key === 'Escape') { if (fp.on) exitFP(); else if (mode) endMode(); else if (editing) cancelForm(); else if (selected) closeDetail(); } });
+addEventListener('keydown', e => { if (e.key === 'Escape') { if (drv.on) exitDrive(); else if (fp.on) exitFP(); else if (mode) endMode(); else if (editing) cancelForm(); else if (selected) closeDetail(); } });
 
 function onMapClick(cx, cy) {
-  if (fp.on) return;
+  if (fp.on || drv.on) return;
+  if (mode === 'routeFrom') { const g = pickGround(cx, cy); if (!g) return; endMode(); route.from = { kind: 'mapa', pt: g }; calcRoute(); return; }
+  if (mode === 'drivePick') { const g = pickGround(cx, cy); if (!g) return; const m = modeArg; endMode(); startDrive({ at: g, mode: m }); return; }
+  if (mode === 'barrier') {
+    const g = pickGround(cx, cy); if (!g) return;
+    const sn = nearestRoad(g.x, g.y, 25);
+    if (!sn) { $('#hintTxt').textContent = 'Tady žádná cesta není – klikni přímo na cestu.'; return; }
+    barrierDialog(null, { x: sn.x, y: sn.y }); return;
+  }
+  if (!mode && !editing && canWrite && db) { const b = pickBarrier(cx, cy); if (b) { barrierDialog(b); return; } }
   if (mode === 'add' || mode === 'move') {
     const g = pickGround(cx, cy); if (!g) return;
     if (mode === 'add') {
@@ -1383,8 +2092,13 @@ let down = null;
 canvas.addEventListener('pointerdown', e => {
   down = { x: e.clientX, y: e.clientY, t: performance.now() };
   if (fp.on) { canvas.setPointerCapture(e.pointerId); fp.drag = { x: e.clientX, y: e.clientY }; }
+  if (drv.on) { canvas.setPointerCapture(e.pointerId); drv.drag = { x: e.clientX, y: e.clientY }; }
 });
 canvas.addEventListener('pointermove', e => {
+  if (drv.on && drv.drag) {
+    drv.look += (e.clientX - drv.drag.x) * 0.005; drv.pitch = Math.max(-1.1, Math.min(0.9, drv.pitch - (e.clientY - drv.drag.y) * 0.004));
+    drv.drag = { x: e.clientX, y: e.clientY }; return;
+  }
   if (fp.on && fp.drag) {
     const k = fp.fov / 60 * 0.005;
     fp.yaw -= (e.clientX - fp.drag.x) * k; fp.pitch = Math.max(-1.2, Math.min(1.2, fp.pitch - (e.clientY - fp.drag.y) * k));
@@ -1393,7 +2107,7 @@ canvas.addEventListener('pointermove', e => {
   if (!isMobile && !down) hoverCoord(e.clientX, e.clientY);
 });
 canvas.addEventListener('pointerup', e => {
-  fp.drag = null;
+  fp.drag = null; drv.drag = null;
   if (down && Math.hypot(e.clientX - down.x, e.clientY - down.y) < 6 && performance.now() - down.t < 600) onMapClick(e.clientX, e.clientY);
   down = null;
 });
@@ -1518,6 +2232,7 @@ async function start(hot) {
     H = new Float32Array(G * G); C = new Float32Array(G * G);
     for (let i = 0; i < G * G; i++) { H[i] = (px[i * 4] * 256 + px[i * 4 + 1]) * META.grid.scale + META.grid.base; C[i] = px[i * 4 + 2] * META.grid.chmScale; }
     VEC = await (await fetchBytes('data/vectors.json', 'Načítám cesty a názvy…', 9)).text().then(JSON.parse);
+    buildNet();
     pickBoundary();
     baseImgs.map = await blobToImage(await fetchBytes('data/map.jpg', 'Načítám mapu…', 9));
     if (base === 'orto') { try { baseImgs.orto = await blobToImage(await fetchBytes('data/orto.jpg', 'Načítám letecký snímek…', 14)); } catch { base = 'map'; } }
@@ -1531,7 +2246,7 @@ async function start(hot) {
     else { const v = viewPos(...HOME()); camera.position.copy(v.pos); controls.target.copy(v.target); }
     controls.update();
     $('#loader').style.display = 'none';
-    pickBoundary(); renderList(); boundaryInfo(); renderSun();
+    pickBoundary(); renderList(); boundaryInfo(); renderSun(); bindDriveUI();
     requestAnimationFrame(loop);
     initDB();
     // stromy až po zobrazení
@@ -1548,16 +2263,19 @@ async function start(hot) {
   }
 }
 let lastCam = '';
+let lastT = 0;
 function loop(now) {
   requestAnimationFrame(loop);
+  const dt = Math.min(0.1, Math.max(0.001, (now - (lastT || now)) / 1000)); lastT = now;
   stepAnim(now);
-  if (!fp.on) { controls.update(); keepAboveGround(); }
+  if (drv.on) stepDrive(dt);
+  else if (!fp.on) { controls.update(); keepAboveGround(); }
   const key = camera.position.toArray().map(v => v.toFixed(2)).join() + camera.rotation.toArray().slice(0, 3).map(v => (+v).toFixed(4)).join() + camera.fov;
   if (key !== lastCam) { lastCam = key; dirty = true; }
   if (!dirty) return;
   dirty = false;
   updateTreeLOD();
-  if (lineMats.length) { const c = renderer.domElement; for (const m of lineMats) m.resolution.set(c.clientWidth, c.clientHeight); }
+  { const c = renderer.domElement; for (const m of lineMats) m.resolution.set(c.clientWidth, c.clientHeight); for (const m of routeMats) m.resolution.set(c.clientWidth, c.clientHeight); }
   renderer.render(scene, camera);
   updateLabels();
 }

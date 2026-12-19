@@ -89,6 +89,7 @@ label.f>*{margin-top:4px;color:var(--ink);font-weight:400}
 .pin.sel{outline:3px solid var(--acc)}
 .pin.compact span{display:none}
 .pin.compact{padding:3px}
+.pin.bar b{background:#fff!important;color:#c8261e;font-size:14px;border-color:#c8261e}
 
 #hud{position:absolute;right:14px;bottom:18px;display:flex;flex-direction:column;gap:8px;z-index:3}
 #hud button{width:46px;height:46px;border-radius:12px;border:0;background:var(--panel);box-shadow:0 2px 8px rgba(0,0,0,.25);font-weight:700;display:grid;place-items:center}
@@ -157,6 +158,24 @@ label.f>*{margin-top:4px;color:var(--ink);font-weight:400}
  #hint{top:62px}
  #fpbar{bottom:84px}
 }
+#drvbar{position:absolute;left:50%;top:12px;transform:translateX(-50%);display:none;gap:6px;align-items:center;z-index:6;background:rgba(20,32,25,.86);padding:6px 8px;border-radius:14px;color:#fff;flex-wrap:wrap;justify-content:center;width:max-content;max-width:calc(100% - 20px)}
+#drvbar.on{display:flex}
+#drvbar .btn{background:rgba(255,255,255,.12);border-color:rgba(255,255,255,.22);color:#fff}
+#drvbar .spd{display:flex;flex-direction:column;min-width:96px;padding:0 6px;line-height:1.15}
+#drvbar .spd b{font:700 23px "Barlow Condensed",sans-serif}
+#drvbar .spd small{font-size:12px;opacity:.85;white-space:nowrap}
+#drvpad{position:absolute;left:0;right:0;bottom:16px;display:none;justify-content:space-between;padding:0 14px;z-index:6;pointer-events:none}
+#drvpad.on{display:flex}
+#drvpad>div{display:flex;gap:10px;pointer-events:auto}
+#drvpad button{width:78px;height:78px;border-radius:18px;border:2px solid rgba(255,255,255,.55);background:rgba(20,32,25,.55);color:#fff;font:700 18px Barlow,sans-serif;touch-action:none;user-select:none;-webkit-user-select:none}
+#drvpad button.down{background:rgba(255,122,38,.88)}
+#dvHelp{position:absolute;left:50%;bottom:14px;transform:translateX(-50%);color:#fff;background:rgba(20,32,25,.72);padding:5px 10px;border-radius:9px;font-size:13px;display:none;z-index:6;white-space:nowrap}
+body.drvon #dvHelp{display:block}
+#drvmsg{position:absolute;left:50%;top:86px;transform:translateX(-50%);background:rgba(255,255,255,.96);color:#16231b;padding:8px 14px;border-radius:12px;font-weight:600;display:none;gap:10px;align-items:center;z-index:7;box-shadow:0 4px 16px rgba(0,0,0,.3);max-width:calc(100% - 24px)}
+#drvmsg.on{display:flex}
+body.drvon #hud,body.drvon #mnav,body.drvon #mtitle,body.drvon #coord{display:none!important}
+@media (pointer:coarse){body.drvon #dvHelp{display:none}}
+@media (pointer:fine){#drvpad{display:none!important}}
 @media (min-width:761px){#mtitle{display:none}}
 @media (prefers-reduced-motion:reduce){*{transition:none!important}}
 </style>
@@ -211,6 +230,11 @@ label.f>*{margin-top:4px;color:var(--ink);font-weight:400}
    <div class="sec">Vítr</div>
    <p class="note" style="margin:0">Odkud fouká? U vybraného zařízení se ukáže, kam se nese pach.</p>
    <div id="windrose"></div>
+   <div class="sec">Jízda a chůze</div>
+   <p class="note" style="margin:0 0 8px">Sedni do auta nebo jdi pěšky kamkoli po honitbě. Trasu k zařízení najdeš v jeho detailu pod „Cesta sem“.</p>
+   <div class="row"><button class="btn" id="bCar">🚗 Sednout do auta</button><button class="btn" id="bWalk">🚶 Jít pěšky</button></div>
+   <div class="row" style="margin-top:8px"><button class="btn small" id="bBar">Zakreslit závoru / neprůjezdný úsek</button></div>
+   <p class="note" id="barInfo">Zatím žádné závory ani neprůjezdné úseky.</p>
    <div class="sec">Měření</div>
    <button class="btn" id="measureBtn">Měřit vzdálenost a převýšení</button>
    <div class="sec">Přejít na souřadnice</div>
@@ -236,6 +260,10 @@ label.f>*{margin-top:4px;color:var(--ink);font-weight:400}
   </div>
   <div id="fpbar"><button class="btn" id="fpL" aria-label="Otočit doleva">⟲</button><button class="btn" id="fpZ">Dalekohled</button><button class="btn" id="fpR" aria-label="Otočit doprava">⟳</button><button class="btn" id="fpX">Zpět na mapu</button></div>
   <section id="detail" aria-live="polite"></section>
+  <div id="drvbar"><div class="spd"><b id="dvSpd">0 km/h</b><small id="dvInfo"></small></div><button class="btn small" id="dvAuto">▶ Po trase</button><button class="btn small" id="dvWarp">×1</button><button class="btn small" id="dvCam">Z kabiny</button><button class="btn small" id="dvMode">Vystoupit</button><button class="btn small" id="dvX">Konec</button></div>
+  <div id="drvmsg" role="status"></div>
+  <div id="dvHelp"></div>
+  <div id="drvpad"><div><button data-k="lt" aria-label="Doleva">◀</button><button data-k="rt" aria-label="Doprava">▶</button></div><div><button data-k="dn" id="padDn">Brzda</button><button data-k="up" id="padUp">Plyn</button></div></div>
  </main>
 </div>
 <nav id="mnav"><button data-p="p-zar">Zařízení</button><button data-p="p-vrs">Vrstvy</button><button data-p="p-nas">Nástroje</button><button class="acc" id="mAdd">+ Přidat</button></nav>

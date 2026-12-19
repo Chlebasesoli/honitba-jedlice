@@ -296,6 +296,7 @@ if inv.mean() > 0.05:
 layers['nazvy'] = names
 
 json.dump(layers, open(f'{OUT}/vectors.json', 'w'), ensure_ascii=False, separators=(',', ':'))
+import network; network.main(f'{OUT}/vectors.json')   # síť cest pro trasy
 
 # ---------- textura „mapa“ ----------
 print('textura mapy…')
