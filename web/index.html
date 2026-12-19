@@ -1,0 +1,247 @@
+<!DOCTYPE html>
+<html lang="cs">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Honitba Jedlice – 3D mapa</title>
+<meta name="claude:search" content="Interaktivní 3D mapa honitby v lesích u Nových Hradů: skutečný terén z laserového skenování, jednotlivé stromy, lesní cesty, potoky a pomístní názvy. Členové spolku do ní zakládají myslivecká zařízení – kazatelny, posedy, fotopasti, krmelce – s fotkami a deníkem kontrol. Umí výhled z kazatelny, pohled z místa, vítr a měření vzdáleností.">
+<link rel="preconnect" href="https://fonts.googleapis.com">
+<link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
+<link href="https://fonts.googleapis.com/css2?family=Barlow+Condensed:wght@600;700&family=Barlow:wght@400;500;600&display=swap" rel="stylesheet">
+<style>
+:root{color-scheme:light dark;
+ --bg:light-dark(#f3f0e6,#0f1914);--panel:light-dark(#fbf9f3,#15221b);--panel2:light-dark(#f1ede2,#1b2b22);
+ --ink:light-dark(#1b2a21,#e6ede5);--mut:light-dark(#5b695e,#9db0a2);--line:light-dark(#ddd6c4,#2b3d32);
+ --forest:#1e3a2a;--forest2:#2b4f3a;--acc:#ff6b1a;--acc-ink:#fff;--warn:#c9821b;--bad:#b8322a;--ok:#3f8a4f}
+:root[data-theme=light]{color-scheme:light}:root[data-theme=dark]{color-scheme:dark}
+*{box-sizing:border-box;min-width:0}
+html,body{height:100%}
+body{margin:0;background:var(--bg);color:var(--ink);font:15px/1.45 Barlow,system-ui,sans-serif;overflow:hidden}
+button,input,select,textarea{font:inherit;color:inherit}
+button{cursor:pointer}
+:focus-visible{outline:2px solid var(--acc);outline-offset:2px}
+h1,h2,h3{font-family:"Barlow Condensed",Barlow,sans-serif;margin:0;line-height:1.05}
+
+#app{position:fixed;inset:0;display:grid;grid-template-columns:350px 1fr}
+#side{background:var(--panel);border-right:1px solid var(--line);display:flex;flex-direction:column;z-index:5;min-height:0}
+#brand{background:var(--forest);color:#f3f0e6;padding:16px 18px 12px}
+#brand h1{font-size:34px;font-weight:700;letter-spacing:.2px}
+#brand p{margin:4px 0 0;color:#bcd0c0;font-size:14px}
+#status{display:inline-flex;align-items:center;gap:6px;margin-top:8px;font-size:13px;color:#d7e4d9}
+#status i{width:8px;height:8px;border-radius:50%;background:#9aa;display:inline-block}
+#status.on i{background:#6fd38a}#status.off i{background:#e0a03a}
+#tabs{display:flex;background:var(--forest);padding:0 10px;gap:2px}
+#tabs button{flex:1;border:0;background:transparent;color:#cfe0d2;padding:10px 6px 11px;font-weight:600;border-radius:8px 8px 0 0;min-height:44px}
+#tabs button[aria-selected=true]{background:var(--panel);color:var(--ink)}
+.pane{flex:1;overflow:auto;padding:14px 16px 90px;display:none}
+.pane.on{display:block}
+.row{display:flex;gap:8px;align-items:center;flex-wrap:wrap}
+.btn{border:1px solid var(--line);background:var(--panel2);border-radius:10px;padding:9px 13px;min-height:44px;font-weight:600}
+.btn:hover{border-color:var(--mut)}
+.btn{color:inherit;text-decoration:none}
+.btn.acc{background:var(--acc);border-color:var(--acc);color:var(--acc-ink)}
+.btn.ghost{background:transparent}
+.btn.small{min-height:36px;padding:6px 10px;font-size:14px}
+.btn.danger{color:var(--bad)}
+.btn[aria-pressed=true]{background:var(--forest2);color:#fff;border-color:var(--forest2)}
+.big{width:100%;font-size:17px}
+input[type=text],input[type=search],input[type=number],input[type=date],select,textarea{width:100%;border:1px solid var(--line);background:var(--panel);border-radius:9px;padding:9px 10px;font-size:16px;min-height:44px}
+textarea{min-height:80px;resize:vertical}
+label.f{display:block;margin:10px 0 0;font-size:13px;color:var(--mut);font-weight:600}
+label.f>*{margin-top:4px;color:var(--ink);font-weight:400}
+.sec{margin:16px 0 6px;font:700 19px "Barlow Condensed",sans-serif}
+.note{color:var(--mut);font-size:13px}
+.chips{display:flex;gap:6px;flex-wrap:wrap;margin:10px 0}
+.chip{border:1px solid var(--line);background:transparent;border-radius:99px;padding:5px 10px;font-size:13px;display:inline-flex;gap:6px;align-items:center;min-height:32px}
+.chip[aria-pressed=true]{background:var(--ink);color:var(--panel);border-color:var(--ink)}
+.dot{width:12px;height:12px;border-radius:50%;flex:none;box-shadow:0 0 0 2px rgba(0,0,0,.15) inset}
+#list{list-style:none;margin:6px 0 0;padding:0}
+#list li button{width:100%;text-align:left;display:grid;grid-template-columns:auto 1fr auto;gap:10px;align-items:center;border:0;border-bottom:1px solid var(--line);background:transparent;padding:10px 4px;min-height:52px}
+#list li button:hover{background:var(--panel2)}
+#list li.lhead{font-size:12px;font-weight:700;text-transform:uppercase;letter-spacing:.04em;color:var(--mut);padding:14px 4px 4px}
+#list .t{font-weight:600}
+#list .s{font-size:12.5px;color:var(--mut)}
+.badge{font-size:12px;border-radius:99px;padding:2px 8px;background:var(--panel2);border:1px solid var(--line);white-space:nowrap}
+.badge.warn{color:var(--warn);border-color:var(--warn)}.badge.bad{color:var(--bad);border-color:var(--bad)}.badge.plan{color:var(--mut);border-style:dashed}
+.empty{padding:20px 6px;color:var(--mut);text-align:center}
+.lay{display:grid;grid-template-columns:1fr auto;align-items:center;gap:6px;padding:8px 0;border-bottom:1px solid var(--line);min-height:44px}
+.lay input{width:22px;height:22px;accent-color:var(--forest2)}
+.seg{display:flex;border:1px solid var(--line);border-radius:10px;overflow:hidden}
+.seg button{flex:1;border:0;background:transparent;padding:9px 6px;min-height:42px;font-weight:600}
+.seg button[aria-pressed=true]{background:var(--forest2);color:#fff}
+#windrose{display:grid;grid-template-columns:repeat(3,52px);gap:5px;justify-content:center;margin:8px 0}
+#windrose button{height:46px;border:1px solid var(--line);border-radius:9px;background:var(--panel2);font-weight:700}
+#windrose button[aria-pressed=true]{background:#6b4aa8;color:#fff;border-color:#6b4aa8}
+
+#stage{position:relative;overflow:hidden;background:linear-gradient(#bcd3dd,#e8eee8)}
+:root[data-theme=dark] #stage{background:linear-gradient(#1b2b33,#2c3c3a)}
+@media (prefers-color-scheme:dark){:root:not([data-theme=light]) #stage{background:linear-gradient(#1b2b33,#2c3c3a)}}
+#gl{position:absolute;inset:0;width:100%;height:100%;display:block;touch-action:none}
+#labels{position:absolute;inset:0;pointer-events:none;overflow:hidden}
+.nm{position:absolute;left:0;top:0;white-space:nowrap;font-size:13px;font-weight:600;color:#1d2a20;text-shadow:0 0 3px #fff,0 0 3px #fff,0 0 2px #fff;transform:translate(-50%,-50%);will-change:transform}
+.nm.obec{font:700 17px "Barlow Condensed",sans-serif;letter-spacing:.3px}
+.nm.misto{font-style:italic;font-weight:500;color:#2f3e2c}
+.nm.voda{font-style:italic;color:#1d5d93}
+.nm.teren{color:#6a4523}
+.nm.ku{font:600 12px Barlow,sans-serif;color:#5d4a73;text-transform:none}
+.pin{position:absolute;left:0;top:0;pointer-events:auto;display:flex;align-items:center;gap:5px;transform:translate(-14px,-50%);border:0;background:rgba(255,255,255,.92);color:#16231b;border-radius:99px;padding:3px 9px 3px 3px;font:600 13px Barlow,sans-serif;box-shadow:0 1px 4px rgba(0,0,0,.35);white-space:nowrap;min-height:28px}
+.pin b{width:22px;height:22px;border-radius:50%;display:grid;place-items:center;color:#fff;font:700 11px Barlow,sans-serif;flex:none;border:2px solid #fff}
+.pin.sel{outline:3px solid var(--acc)}
+.pin.compact span{display:none}
+.pin.compact{padding:3px}
+
+#hud{position:absolute;right:14px;bottom:18px;display:flex;flex-direction:column;gap:8px;z-index:3}
+#hud button{width:46px;height:46px;border-radius:12px;border:0;background:var(--panel);box-shadow:0 2px 8px rgba(0,0,0,.25);font-weight:700;display:grid;place-items:center}
+#hud svg{width:22px;height:22px}
+#coord{position:absolute;left:12px;bottom:12px;background:rgba(20,32,25,.78);color:#eef3ec;border-radius:8px;padding:5px 9px;font-size:12.5px;pointer-events:none;z-index:2}
+#hint{position:absolute;left:50%;top:14px;transform:translateX(-50%);background:var(--forest);color:#fff;border-radius:12px;padding:9px 10px 9px 14px;display:none;align-items:center;gap:10px;z-index:4;box-shadow:0 4px 16px rgba(0,0,0,.3);max-width:calc(100% - 24px)}
+#hint.on{display:flex}
+#hint .btn{min-height:36px;padding:5px 10px;background:rgba(255,255,255,.12);border-color:rgba(255,255,255,.25);color:#fff}
+#hint .btn.acc{background:var(--acc);border-color:var(--acc)}
+
+#detail{position:absolute;right:76px;top:14px;width:360px;max-height:calc(100% - 28px);overflow:auto;background:var(--panel);border-radius:14px;box-shadow:0 8px 30px rgba(0,0,0,.3);z-index:4;display:none}
+#detail.on{display:block}
+#detail header{padding:14px 16px 12px;color:#fff;position:sticky;top:0;z-index:1}
+#detail header h2{font-size:28px}
+#detail header p{margin:2px 0 0;opacity:.9;font-size:14px}
+#detail .x{position:absolute;right:8px;top:8px;width:40px;height:40px;border-radius:10px;border:0;background:rgba(0,0,0,.18);color:#fff;font-size:22px}
+#detail .body{padding:12px 16px 18px}
+.kv{display:grid;grid-template-columns:auto 1fr;gap:4px 12px;font-size:14px;margin:4px 0 10px}
+.kv dt{color:var(--mut)}.kv dd{margin:0}
+.acts{display:grid;grid-template-columns:1fr 1fr;gap:6px;margin:10px 0}
+.photos{display:grid;grid-template-columns:repeat(3,1fr);gap:6px;margin:8px 0}
+.photos img{width:100%;aspect-ratio:1;object-fit:cover;border-radius:8px;cursor:zoom-in;background:var(--panel2)}
+.log{list-style:none;padding:0;margin:6px 0}
+.log li{border-left:3px solid var(--line);padding:4px 0 6px 10px;margin:6px 0}
+.log small{color:var(--mut);display:block}
+#vsinfo{font-size:14px;margin:6px 0;color:var(--mut)}
+
+#modal{position:fixed;inset:0;background:rgba(0,0,0,.45);display:none;place-items:center;z-index:20;padding:16px}
+#modal.on{display:grid}
+#modal .box{background:var(--panel);border-radius:14px;max-width:440px;width:100%;padding:18px;max-height:90vh;overflow:auto}
+#modal img{max-width:100%;border-radius:10px}
+#loader{position:fixed;inset:0;background:var(--forest);color:#f3f0e6;display:grid;place-items:center;z-index:30;text-align:center;padding:20px}
+#loader h1{font-size:46px}
+#loader .bar{width:min(320px,80vw);height:6px;background:rgba(255,255,255,.15);border-radius:3px;margin:18px auto 8px;overflow:hidden}
+#loader .bar i{display:block;height:100%;width:0;background:var(--acc);transition:width .2s}
+#loader p{margin:0;color:#bcd0c0}
+#fpbar{position:absolute;left:50%;bottom:20px;transform:translateX(-50%);display:none;gap:8px;z-index:4;background:rgba(20,32,25,.85);padding:8px;border-radius:14px}
+#fpbar.on{display:flex}
+#fpbar .btn{background:rgba(255,255,255,.12);border-color:rgba(255,255,255,.2);color:#fff}
+#mnav{display:none}
+#sunLine{margin-top:6px;font-size:13px;color:#cfe0d3}
+#sunLine b{color:#fff;font-weight:600}
+.kv{display:grid;grid-template-columns:auto 1fr;gap:4px 14px;font-size:14px}
+.kv span:nth-child(odd){color:var(--mut)}
+.kv b{font-weight:600}
+
+@media (max-width:760px){
+ #app{grid-template-columns:1fr}
+ #side{position:fixed;left:0;right:0;bottom:0;max-height:62vh;border-radius:16px 16px 0 0;border:0;box-shadow:0 -6px 24px rgba(0,0,0,.3);transform:translateY(110%);transition:transform .25s}
+ #side.open{transform:none}
+ #brand{display:none}
+ #tabs{border-radius:16px 16px 0 0;padding-top:6px}
+ .pane{padding-bottom:88px}
+ #stage{position:fixed;inset:0}
+ #mnav{display:flex;position:fixed;left:10px;right:10px;bottom:10px;gap:6px;z-index:4;background:var(--forest);border-radius:14px;padding:6px;box-shadow:0 4px 16px rgba(0,0,0,.35)}
+ #mnav button{flex:1;border:0;background:transparent;color:#e6efe7;font-weight:600;min-height:44px;border-radius:10px}
+ #mnav button.acc{background:var(--acc);color:#fff}
+ #mtitle{position:absolute;left:12px;top:12px;background:var(--forest);color:#fff;border-radius:12px;padding:7px 12px;z-index:3}
+ #mtitle h1{font-size:22px}
+ #hud{bottom:80px;right:10px}
+ #coord{display:none}
+ #detail{left:0;right:0;top:auto;bottom:0;width:auto;max-height:54vh;border-radius:16px 16px 0 0;z-index:8}
+ body.dopen #mnav,body.fpon #mnav{display:none}
+ body.dopen #hud{display:none!important}
+ body.fpon #fpbar{bottom:16px}
+ #hint{top:62px}
+ #fpbar{bottom:84px}
+}
+@media (min-width:761px){#mtitle{display:none}}
+@media (prefers-reduced-motion:reduce){*{transition:none!important}}
+</style>
+<script type="importmap">
+{"imports":{"three":"https://cdn.jsdelivr.net/npm/three@0.160.0/build/three.module.js","three/addons/":"https://cdn.jsdelivr.net/npm/three@0.160.0/examples/jsm/"}}
+</script>
+</head>
+<body>
+<div id="loader"><div><h1>Honitba Jedlice</h1><div class="bar"><i id="lbar"></i></div><p id="ltxt">Načítám terén…</p></div></div>
+
+<div id="app">
+ <aside id="side" aria-label="Panel">
+  <div id="brand">
+   <h1>Honitba Jedlice</h1>
+   <p>Nové Hrady · Novohradské hory · 3D model 6,5 × 6,5 km</p>
+   <div id="status"><i></i><span>Připojuji sdílená data…</span></div>
+   <div id="sunLine"></div>
+  </div>
+  <div id="tabs" role="tablist">
+   <button role="tab" id="t-zar" aria-selected="true" data-p="p-zar">Zařízení</button>
+   <button role="tab" id="t-vrs" aria-selected="false" data-p="p-vrs">Vrstvy</button>
+   <button role="tab" id="t-nas" aria-selected="false" data-p="p-nas">Nástroje</button>
+  </div>
+
+  <section class="pane on" id="p-zar">
+   <button class="btn acc big" id="addBtn">+ Přidat zařízení</button>
+   <div class="row" style="margin-top:10px"><input type="search" id="q" placeholder="Hledat zařízení nebo místo (např. Vyhlídky)" aria-label="Hledat"></div>
+   <div class="chips" id="filters"></div>
+   <ul id="list"></ul>
+   <div class="row" style="margin-top:12px"><button class="btn small ghost" id="copyCsv">Kopírovat seznam (CSV)</button></div>
+  </section>
+
+  <section class="pane" id="p-vrs">
+   <div class="sec">Podklad</div>
+   <div class="seg" id="baseSeg"><button data-b="map" aria-pressed="true">Mapa a reliéf</button><button data-b="orto" aria-pressed="false">Letecký snímek</button></div>
+   <div class="sec">Vrstvy</div>
+   <div id="layers"></div>
+   <div class="sec">Převýšení terénu</div>
+   <div class="seg" id="exSeg"><button data-e="1">1×</button><button data-e="1.5">1,5×</button><button data-e="2">2×</button><button data-e="3">3×</button></div>
+   <p class="note">Převýšení zvýrazní terénní tvary – úvozy, hřbety, svahy. Stromy a zařízení zůstávají ve skutečné výšce.</p>
+  </section>
+
+  <section class="pane" id="p-nas">
+   <div class="sec">Honitba</div>
+   <div id="hStat" class="kv" style="margin-bottom:10px"></div>
+   <p class="note" id="bInfo" style="margin:0 0 8px">Hranice zatím není zakreslená.</p>
+   <div class="row"><button class="btn" id="bDraw">Zakreslit hranici</button><button class="btn ghost danger" id="bDel" hidden>Smazat</button></div>
+   <div class="sec">Slunce a měsíc</div>
+   <div class="row" style="margin-bottom:8px"><input type="date" id="sunDate" aria-label="Datum"><button class="btn" id="sunToday">Dnes</button></div>
+   <div id="sunBox" class="kv"></div>
+   <p class="note" style="margin:6px 0 0">Časy platí pro střed honitby. Soumrak je občanský (slunce 6° pod obzorem).</p>
+   <div class="sec">Vítr</div>
+   <p class="note" style="margin:0">Odkud fouká? U vybraného zařízení se ukáže, kam se nese pach.</p>
+   <div id="windrose"></div>
+   <div class="sec">Měření</div>
+   <button class="btn" id="measureBtn">Měřit vzdálenost a převýšení</button>
+   <div class="sec">Přejít na souřadnice</div>
+   <div class="row"><input type="text" id="gotoIn" placeholder="např. 48.7412N, 14.7946E" aria-label="Souřadnice"><button class="btn" id="gotoBtn">Přejít</button></div>
+   <p class="note">Vlož souřadnice z Mapy.cz nebo z GPS v telefonu (prohlížeč tady polohu sám zjistit nemůže).</p>
+   <div class="sec">O datech</div>
+   <p class="note">Terén: DMR 5G (letecké laserové skenování), stromy: rozdíl DMP 1G − DMR 5G, letecký snímek: Ortofoto ČR, cesty, potoky a budovy: ZABAGED, názvy: Geonames. Vše © ČÚZK. Hranice honitby: Myslivecký portál ÚHÚL / NLI (právně nezávazná). Les odpovídá skutečné výšce a hranicím porostů z leteckého laserového skenování. Jednotlivé stromy jsou ale rozmístěné dopočtem podle výšky porostu, ne kus po kuse. Jehličnaté a listnaté jsou rozlišené podle barvy na leteckém snímku, takže se občas spletou.</p>
+  </section>
+ </aside>
+
+ <main id="stage">
+  <canvas id="gl" aria-label="3D mapa honitby"></canvas>
+  <div id="labels"></div>
+  <div id="mtitle"><h1>Honitba Jedlice</h1></div>
+  <div id="coord" hidden></div>
+  <div id="hint"><span id="hintTxt"></span><span id="hintBtns" class="row"></span></div>
+  <div id="hud">
+   <button id="zIn" title="Přiblížit" aria-label="Přiblížit">+</button>
+   <button id="zOut" title="Oddálit" aria-label="Oddálit">−</button>
+   <button id="north" title="Natočit na sever" aria-label="Natočit na sever"><svg viewBox="0 0 24 24"><path d="M12 2l5 14-5-3-5 3z" fill="#c33"/><path d="M12 22l-5-6 5 3 5-3z" fill="currentColor" opacity=".55"/></svg></button>
+   <button id="dim" title="Přepnout 2D / 3D" aria-label="Přepnout 2D a 3D">2D</button>
+   <button id="home" title="Celá oblast" aria-label="Celá oblast"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><path d="M4 9V4h5M20 9V4h-5M4 15v5h5M20 15v5h-5"/></svg></button>
+  </div>
+  <div id="fpbar"><button class="btn" id="fpL" aria-label="Otočit doleva">⟲</button><button class="btn" id="fpZ">Dalekohled</button><button class="btn" id="fpR" aria-label="Otočit doprava">⟳</button><button class="btn" id="fpX">Zpět na mapu</button></div>
+  <section id="detail" aria-live="polite"></section>
+ </main>
+</div>
+<nav id="mnav"><button data-p="p-zar">Zařízení</button><button data-p="p-vrs">Vrstvy</button><button data-p="p-nas">Nástroje</button><button class="acc" id="mAdd">+ Přidat</button></nav>
+<div id="modal" role="dialog" aria-modal="true"><div class="box" id="mbox"></div></div>
+
+<script src="https://cdn.jsdelivr.net/npm/proj4@2.9.2/dist/proj4.js"></script>
+<script type="module" src="app.js"></script>
+</body>
+</html>

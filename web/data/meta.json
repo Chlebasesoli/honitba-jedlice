@@ -1,0 +1,19 @@
+{
+ "crs": "EPSG:5514",
+ "x0": -739577,
+ "y0": -1198039,
+ "size": 6500,
+ "grid": {
+  "step": 4,
+  "n": 1626,
+  "base": 514,
+  "scale": 0.01,
+  "chmScale": 0.25
+ },
+ "trees": 641905,
+ "treeRecord": 8,
+ "tex": 4096,
+ "zmin": 515.4815139770508,
+ "zmax": 860.2368354797363,
+ "zdroje": "ČÚZK: DMR 5G, DMP 1G, Ortofoto ČR, ZABAGED, Geonames"
+}
