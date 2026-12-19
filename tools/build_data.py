@@ -301,16 +301,16 @@ json.dump(layers, open(f'{OUT}/vectors.json', 'w'), ensure_ascii=False, separato
 print('textura mapy…')
 S = TEX / SIZE
 def to_px(c): return [(x * S, (SIZE - y) * S) for x, y in c]
-lc = Image.new('RGB', (TEX, TEX), (160, 188, 112))       # výchozí: ostatní plochy (většinou tráva)
+lc = Image.new('RGB', (TEX, TEX), (164, 180, 106))       # výchozí: ostatní plochy (většinou tráva)
 d = ImageDraw.Draw(lc)
-# barvy podle fotek z okolí: louky sytě zelené, pole světlejší
-FILL = {'orna': (196, 190, 128), 'louka': (138, 182, 84), 'zahrada': (150, 182, 100), 'udrz_zelen': (140, 184, 92),
+# barvy podle fotek z honitby: louky slámově žlutozelené (konec léta), pole světlejší
+FILL = {'orna': (196, 186, 128), 'louka': (164, 176, 96), 'zahrada': (150, 176, 100), 'udrz_zelen': (150, 178, 96),
         'krovi': (104, 146, 74), 'les': (70, 104, 62), 'bazina': (118, 152, 120), 'sidla': (205, 196, 180)}
 for n in ['orna', 'louka', 'zahrada', 'udrz_zelen', 'sidla', 'krovi', 'les', 'bazina']:
     for p in layers.get(n, []):
         d.polygon(to_px(p['c'][0]), fill=FILL[n])
         for hole in p['c'][1:]:
-            d.polygon(to_px(hole), fill=(160, 188, 112))
+            d.polygon(to_px(hole), fill=(164, 180, 106))
 lca = np.asarray(lc).astype(np.float32)
 # porost podle výšky (CHM): mladé porosty světlejší, vzrostlé tmavší
 canopy = np.clip(chm_t / 30.0, 0, 1)[..., None]

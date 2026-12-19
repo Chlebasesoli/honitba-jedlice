@@ -323,7 +323,7 @@ function treeGeos() {
   function spruce(yb, tiers, seg, rim) {
     const parts = [], tr = trunk(yb + (1 - yb) * 0.6, 0.07, [0.36, 0.27, 0.21]);
     for (let k = 0; k < tiers; k++) {
-      const f = k / tiers, y0 = yb + (1 - yb) * f * 0.86, hgt = (1 - yb) * (k === tiers - 1 ? 1 - f * 0.86 : 0.36);
+      const f = k / tiers, y0 = yb + (1 - yb) * f * 0.86, hgt = (1 - yb) * (k === tiers - 1 ? 1 - f * 0.86 : 0.3);
       const rad = 0.8 * Math.pow(1 - f, 0.9) + 0.1;
       const g = new THREE.ConeGeometry(rad, hgt, seg, 1, true).translate(0, y0 + hgt / 2, 0);
       const p = g.attributes.position, jit = [];
@@ -390,11 +390,11 @@ function treeGeos() {
   const farBirch = yb => { const g = farBlob(yb); g.scale(0.72, 1, 0.72); return g; };
   // pořadí: druh (smrk, listnáč, borovice, bříza) + 4 × vzrostlý; [koruna zblízka, koruna zdálky, kmen]
   return [
-    [...spruce(0.12, 6, 9), farCone(0.16)],
+    [...spruce(0.06, 8, 9), farCone(0.1)],
     [...broadleaf(0.28, 4, 1), farBlob(0.28)],
     [...pine(0.5), farPine(0.5)],
     [...birch(0.3), farBirch(0.3)],
-    [...spruce(0.38, 6, 9), farCone(0.4)],
+    [...spruce(0.32, 8, 9), farCone(0.34)],
     [...broadleaf(0.42, 5, 1), farBlob(0.42)],
     [...pine(0.62), farPine(0.62)],
     [...birch(0.42), farBirch(0.42)],
@@ -461,9 +461,9 @@ function colorTrees() {
       const v = (TREES.c[i] - 60) / 120, jit = ((i * 7919) % 100) / 100;
       const out = mask && !mask[Math.min(MN - 1, (SIZE - TREES.y[i]) / MS | 0) * MN + Math.min(MN - 1, TREES.x[i] / MS | 0)];
       const sat = out ? 0.45 : 1, lit = out ? 0.92 : 1;
-      if (ch.sp === 0) col.setHSL(0.37 + jit * 0.04, (0.30 + jit * 0.08) * sat, (0.17 + v * 0.05 + jit * 0.03) * lit);        // smrk – tmavý, do modra
+      if (ch.sp === 0) col.setHSL(0.36 + jit * 0.03, (0.30 + jit * 0.08) * sat, (0.2 + v * 0.05 + jit * 0.03) * lit);        // smrk – tmavý, do modra
       else if (ch.sp === 2) col.setHSL(0.27 + jit * 0.03, (0.33 + jit * 0.08) * sat, (0.24 + v * 0.05 + jit * 0.04) * lit);   // borovice
-      else if (ch.sp === 3) col.setHSL(0.21 + jit * 0.04, (0.50 + jit * 0.1) * sat, (0.33 + v * 0.06 + jit * 0.05) * lit);    // bříza – světlá
+      else if (ch.sp === 3) col.setHSL(0.19 + jit * 0.04, (0.48 + jit * 0.1) * sat, (0.36 + v * 0.06 + jit * 0.05) * lit);    // bříza – světlá
       else col.setHSL(0.24 + jit * 0.05, (0.40 + jit * 0.08) * sat, (0.26 + v * 0.07 + jit * 0.04) * lit);                    // ostatní listnáče
       ch.near.setColorAt(j, col);
     });
@@ -481,7 +481,7 @@ function placeTrees(only) {
       p.set(x - HALF, wy(hAt(x, y)) - 0.3, HALF - y);
       const u = ((i * 2654435761) >>> 0) / 4294967296, w = ((i * 40503) % 1000) / 1000;
       e.set((u - 0.5) * 0.06, TREES.rot[i], (w - 0.5) * 0.06); q.setFromEuler(e);   // mírný náklon
-      const k = [0.8, 1, 0.95, 0.8][ch.sp];   // smrky a břízy štíhlejší
+      const k = [0.64, 1, 0.95, 0.8][ch.sp];   // smrky (jak na fotce u louky) a břízy štíhlejší
       if (treeHidden(x, y)) s.set(0, 0, 0); else s.set(TREES.r[i] * k * (0.88 + 0.24 * u), TREES.h[i] + 0.3, TREES.r[i] * k * (0.88 + 0.24 * w));
       ch.near.setMatrixAt(j, m.compose(p, q, s));
     });
@@ -570,7 +570,7 @@ const MAT = {
   camo: new THREE.MeshLambertMaterial({ color: 0x4d5b38 }), white: new THREE.MeshLambertMaterial({ color: 0xf2f2ee }),
   water: new THREE.MeshLambertMaterial({ color: 0x3f86c4 }), mud: new THREE.MeshLambertMaterial({ color: 0x5e4c37 }),
   bait: new THREE.MeshLambertMaterial({ color: 0x7a3a2b }), hay: new THREE.MeshLambertMaterial({ color: 0xc8b26a }),
-  green: new THREE.MeshLambertMaterial({ color: 0x3e6a52 }),
+  green: new THREE.MeshLambertMaterial({ color: 0x2f5e52 }), greenDark: new THREE.MeshLambertMaterial({ color: 0x24443b }),
 };
 function bx(w, h, d, mat, x = 0, y = 0, z = 0) { const m = new THREE.Mesh(new THREE.BoxGeometry(w, h, d), mat); m.position.set(x, y, z); return m; }
 function ladder(g, h, z0, z1) {
@@ -586,22 +586,19 @@ function makeModel(d) {
   let top = 2;
   switch (d.typ) {
     case 'kazatelna': {
-      // jako typická kazatelna v okolí: rozkročené nohy se zavětrováním, zelená kabina, průzor, pultová střecha
-      const H2 = h || 4, wb = 1.25, wt = 0.72;
-      const beam = (x0, y0, z0, x1, y1, z1, t = 0.12) => { const a = new THREE.Vector3(x0, y0, z0), b = new THREE.Vector3(x1, y1, z1), m = bx(t, a.distanceTo(b), t, MAT.wood);
+      // podle fotek z honitby: tmavě zelená „krabice“ s okénky na tenkých, mírně rozkročených nohách
+      const H2 = h || 4, wb = 0.95, wt = 0.65;
+      const beam = (x0, y0, z0, x1, y1, z1, t = 0.1) => { const a = new THREE.Vector3(x0, y0, z0), b = new THREE.Vector3(x1, y1, z1), m = bx(t, a.distanceTo(b), t, MAT.wood);
         m.position.copy(a).add(b).multiplyScalar(0.5); m.quaternion.setFromUnitVectors(new THREE.Vector3(0, 1, 0), b.clone().sub(a).normalize()); g.add(m); };
       const C = [[-1, -1], [1, -1], [1, 1], [-1, 1]];
-      for (const [sx, sz] of C) beam(sx * wb, 0, sz * wb, sx * wt, H2, sz * wt, 0.14);
-      for (let i = 0; i < 4; i++) { const [ax, az] = C[i], [bx2, bz] = C[(i + 1) % 4], f = 0.35;   // kříže a vodorovná
-        const lo = (sx, sz) => [sx * (wb - (wb - wt) * f), H2 * f, sz * (wb - (wb - wt) * f)];
-        beam(ax * wb, 0.05, az * wb, bx2 * wt, H2 * 0.95, bz * wt, 0.07); beam(bx2 * wb, 0.05, bz * wb, ax * wt, H2 * 0.95, az * wt, 0.07);
-        beam(...lo(ax, az), ...lo(bx2, bz), 0.08); }
-      g.add(bx(1.9, 0.1, 1.9, MAT.dark, 0, H2, 0));
-      g.add(bx(1.7, 1.0, 1.7, MAT.green, 0, H2 + 0.55, 0));
-      g.add(bx(1.72, 0.22, 1.72, MAT.glass, 0, H2 + 1.18, 0));   // průzor dokola
-      g.add(bx(1.7, 0.3, 1.7, MAT.green, 0, H2 + 1.44, 0));
-      const r = bx(2.1, 0.08, 2.2, MAT.roof, 0, H2 + 1.68, 0); r.rotation.x = -0.12; g.add(r);
-      ladder(g, H2, 2.2, 0.9); top = H2 + 2.1; break;
+      for (const [sx, sz] of C) beam(sx * wb, 0, sz * wb, sx * wt, H2, sz * wt, 0.11);
+      for (let i = 0; i < 4; i++) { const [ax, az] = C[i], [cx2, cz] = C[(i + 1) % 4];
+        beam(ax * wb, 0.1, az * wb, cx2 * (wt + 0.05), H2 * 0.9, cz * (wt + 0.05), 0.055); }
+      g.add(bx(1.55, 0.08, 1.55, MAT.dark, 0, H2, 0));
+      g.add(bx(1.45, 1.75, 1.45, MAT.green, 0, H2 + 0.92, 0));
+      for (const r of [0, Math.PI / 2, Math.PI, -Math.PI / 2]) { const w = bx(0.5, 0.22, 0.02, MAT.glass, 0, H2 + 1.38, 0.735); const gw = new THREE.Group(); gw.add(w); gw.rotation.y = r; g.add(gw); }
+      const roof = bx(1.62, 0.07, 1.68, MAT.greenDark, 0, H2 + 1.84, 0.04); roof.rotation.x = -0.06; g.add(roof);
+      ladder(g, H2, 1.7, 0.78); top = H2 + 2.2; break;
     }
     case 'posed': {
       const H2 = h || 3; legs(g, H2, 0.6, 0.5);
