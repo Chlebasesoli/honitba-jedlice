@@ -137,10 +137,11 @@ function setSheet(s) {
   el.addEventListener('pointercancel', () => { sd = null; });
   new ResizeObserver(() => applyOffset()).observe(el);
 }
+// mobil: posun obrazu nad list jen mírný – velký posun kazil vykreslení horní části mapy
 function applyOffset() {
   const w = canvas.clientWidth, h = canvas.clientHeight;
   const open = document.body.classList.contains('dopen') && !fp.on && w && h;
-  if (open && narrow()) { const s = Math.min($('#detail').offsetHeight, h * 0.5); camera.setViewOffset(w, h, 0, Math.round(s / 2), w, h); dirty = true; }
+  if (open && narrow()) { const s = Math.min($('#detail').offsetHeight, h * 0.14); camera.setViewOffset(w, h, 0, Math.round(s / 2), w, h); dirty = true; }
   else if (open && w > 820) camera.setViewOffset(w, h, Math.min(220, (w - 400) / 2), 0, w, h);   // detail vpravo – posunout obraz doleva
   else camera.clearViewOffset();
   dirty = true;
@@ -456,9 +457,18 @@ function buildTrees(buf) {
   }
   // stromy na okraji lesa mají korunu až k zemi
   const edge = (x, y) => { for (const [dx, dy] of [[9, 0], [-9, 0], [0, 9], [0, -9], [6, 6], [-6, 6], [6, -6], [-6, -6]]) if (cAt(x + dx, y + dy) < 2) return true; return false; };
+  // okraje lesa u luk a cest lemují břízy, duby a buky (podle Street View z 7/2026) – část jehličnanů na okraji přebarvit
+  const EDGE = new Uint8Array(n);
+  for (let i = 0; i < n; i++) {
+    if (!edge(TREES.x[i], TREES.y[i])) continue;
+    EDGE[i] = 1;
+    if (TREES.sp[i] === 1 || TREES.sp[i] === 3) continue;
+    const q = ((i * 2654435761) >>> 0) % 100;
+    if (q < 30) TREES.sp[i] = 3; else if (q < 50) TREES.sp[i] = 1;
+  }
   const NC = Math.ceil(SIZE / CH), buckets = new Map();
   for (let i = 0; i < n; i++) {
-    const tall = TREES.h[i] > 14 && !edge(TREES.x[i], TREES.y[i]);
+    const tall = TREES.h[i] > 14 && !EDGE[i];
     const k = (Math.min(NC - 1, Math.floor(TREES.y[i] / CH)) * NC + Math.min(NC - 1, Math.floor(TREES.x[i] / CH))) * 8 + TREES.sp[i] + (tall ? 4 : 0);
     let b = buckets.get(k); if (!b) buckets.set(k, b = []); b.push(i);
   }
@@ -2540,8 +2550,12 @@ function loop(now) {
   adaptRes(now);
   updateTreeLOD();
   { const c = renderer.domElement; for (const m of lineMats) m.resolution.set(c.clientWidth, c.clientHeight); for (const m of routeMats) m.resolution.set(c.clientWidth, c.clientHeight); }
-  renderer.render(scene, camera);
+  renderer.render(scene, camera); window.__frc = (window.__frc || 0) + 1;
   updateLabels();
 }
 window.claude?.hot?.snapshot?.(hotState);
 window.claude?.hot?.ready ? window.claude.hot.ready(start) : start(window.claude?.hot?.data ?? {});
+
+window.__fr = () => [window.__frc, dirty, JSON.stringify(camera.view)];
+window.__dirty = () => { dirty = true; };
+window.__cam = () => ({});
