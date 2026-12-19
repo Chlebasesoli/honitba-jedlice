@@ -247,8 +247,8 @@ function doCompose() {
     const [cx, cy] = P(l.x, l.y);
     ctx.beginPath(); ctx.moveTo(cx, cy);
     ctx.arc(cx, cy, R * m, a - Math.PI / 2 - half, a - Math.PI / 2 + half); ctx.closePath();
-    ctx.fillStyle = hexA(TYPES[d.typ].c, .18); ctx.fill();
-    ctx.lineWidth = 1.5; ctx.strokeStyle = hexA(TYPES[d.typ].c, .8); ctx.stroke();
+    ctx.fillStyle = hexA(TYPES[d.typ].c, .12); ctx.fill();
+    ctx.lineWidth = 1; ctx.strokeStyle = hexA(TYPES[d.typ].c, .5); ctx.stroke();
   }
   if (viewshed) {
     const v = viewshed, [x0, y0] = P(v.x - v.R, v.y + v.R);
@@ -312,11 +312,13 @@ function treeGeos() {
   // Geometrie v jednotkách: x,z × poloměr koruny, y × výška stromu (0 = zem, 1 = špička).
   // Barvy vrcholů = „stínování“ (spodek a nitro koruny tmavší); odstín dodává barva instance.
   let seed = 7; const rnd = () => (seed = (seed * 16807) % 2147483647) / 2147483647;
+  const hsh = (x, y, z) => { const v = Math.sin(Math.round(x * 1e3) * 12.9898 + Math.round(y * 1e3) * 78.233 + Math.round(z * 1e3) * 37.719) * 43758.5453; return v - Math.floor(v); };
   const prep = g => { const r = g.index ? g.toNonIndexed() : g; r.deleteAttribute('uv'); return r; };
   const shade = (g, f) => { const p = g.attributes.position, a = new Float32Array(p.count * 3);
     for (let i = 0; i < p.count; i++) { const c = f(p.getX(i), p.getY(i), p.getZ(i)); a[i * 3] = c[0]; a[i * 3 + 1] = c[1]; a[i * 3 + 2] = c[2]; }
     g.setAttribute('color', new THREE.BufferAttribute(a, 3)); return g; };
-  const trunk = (top, r0, col) => shade(prep(new THREE.CylinderGeometry(r0 * 0.5, r0, top, 7, 3, true).translate(0, top / 2, 0)), (x, y) => { const v = 0.75 + 0.35 * y / top; return col.map(c => c * v); });
+  const trunk = (top, r0, col, segY = 3) => shade(prep(new THREE.CylinderGeometry(r0 * 0.5, r0, top, 7, segY, true).translate(0, top / 2, 0)),
+    typeof col === 'function' ? (x, y) => col(y / top) : (x, y) => { const v = 0.75 + 0.35 * y / top; return col.map(c => c * v); });
   // smrk: patra větví s nepravidelným, svěšeným okrajem
   function spruce(yb, tiers, seg, rim) {
     const parts = [], tr = trunk(yb + (1 - yb) * 0.6, 0.07, [0.36, 0.27, 0.21]);
@@ -328,7 +330,7 @@ function treeGeos() {
       for (let i = 0; i <= seg; i++) jit.push(0.78 + rnd() * 0.42);
       jit[seg] = jit[0];
       for (let i = 0; i < p.count; i++) if (p.getY(i) < y0 + hgt * 0.5) {   // okraj patra
-        const j = jit[i % (seg + 1)]; p.setX(i, p.getX(i) * j); p.setZ(i, p.getZ(i) * j); p.setY(i, p.getY(i) - 0.035 * j * (1 - yb));
+        const j = jit[i % (seg + 1)]; p.setX(i, p.getX(i) * j); p.setZ(i, p.getZ(i) * j); p.setY(i, p.getY(i) - 0.06 * j * (1 - yb));   // svěšené větve
       }
       g.computeVertexNormals();
       parts.push(shade(prep(g), (x, y) => { const up = (y - yb) / (1 - yb), lip = y < y0 + hgt * 0.3 ? 0.62 : 1.06;
@@ -348,7 +350,7 @@ function treeGeos() {
       const g = prep(new THREE.IcosahedronGeometry(1, det));
       const p = g.attributes.position, n = new Float32Array(p.count * 3);
       for (let i = 0; i < p.count; i++) {
-        const x = p.getX(i), y = p.getY(i), z = p.getZ(i), w = 0.9 + rnd() * 0.18;   // hrbolatý povrch
+        const x = p.getX(i), y = p.getY(i), z = p.getZ(i), w = 0.9 + 0.18 * hsh(x + bx, y + by, z + bz);   // hrbolatý povrch (stejný posun pro sdílené vrcholy)
         p.setXYZ(i, bx + x * sr * w, by + y * sy * w, bz + z * sr * w);
         const nn = new THREE.Vector3(x / sr, y / sy, z / sr).normalize(); n.set([nn.x, nn.y, nn.z], i * 3);
       }
@@ -363,12 +365,39 @@ function treeGeos() {
     for (let i = 0; i < p.count; i++) { const x = p.getX(i), y = p.getY(i), z = p.getZ(i); p.setXYZ(i, x * 0.95, cy + y * ry, z * 0.95); const v = new THREE.Vector3(x, y, z).normalize(); n.set([v.x, v.y, v.z], i * 3); }
     g.setAttribute('normal', new THREE.BufferAttribute(n, 3));
     return shade(g, (x, y) => { const v = 0.5 + 0.55 * (y - cy + ry) / (2 * ry); return [v, v, v * 0.93]; }); };
-  // [koruna zblízka, koruna zdálky, kmen]
+  // borovice: dlouhý holý kmen (nahoře oranžový), koruna z plochých nepravidelných chomáčů
+  function pine(yb) {
+    const tr = trunk(0.93, 0.06, t => t < 0.45 ? [0.42, 0.35, 0.3].map(c => c * (0.8 + t * 0.4)) : [0.78, 0.47, 0.27].map(c => c * (0.85 + (t - 0.45) * 0.3)), 4);
+    const parts = [], cl = [[0, 0.95, 0, 0.5, 0.07], [0.32, 0.86, 0.1, 0.55, 0.08], [-0.28, 0.8, -0.2, 0.6, 0.09], [0.05, 0.74, 0.36, 0.5, 0.08], [-0.2, 0.9, 0.3, 0.45, 0.07]];
+    for (const [bx, by0, bz, sr, sy] of cl) {
+      const by = yb + (1 - yb) * (by0 - 0.62) / 0.38;
+      const g = prep(new THREE.IcosahedronGeometry(1, 1)), p = g.attributes.position, n = new Float32Array(p.count * 3);
+      for (let i = 0; i < p.count; i++) { const x = p.getX(i), y = p.getY(i), z = p.getZ(i), w = 0.85 + 0.3 * hsh(x + bx, y + by0, z + bz);
+        p.setXYZ(i, bx + x * sr * w, by + y * sy * (1 - yb) * 4 * w, bz + z * sr * w); const v = new THREE.Vector3(x / sr, y / sy, z / sr).normalize(); n.set([v.x, v.y, v.z], i * 3); }
+      g.setAttribute('normal', new THREE.BufferAttribute(n, 3));
+      parts.push(shade(g, (x, y) => { const v = y > by ? 1.05 : 0.6; return [v, v, v * 0.93]; }));
+    }
+    return [mergeGeometries(parts), tr];
+  }
+  // bříza: bílý kmen s tmavými pruhy, užší světlá koruna
+  function birch(yb) {
+    const tr = trunk(yb + (1 - yb) * 0.75, 0.05, t => { const d = (Math.sin(t * 61) > 0.72 || t < 0.08) ? 0.35 : 0.92; return [d, d, d * 0.96]; }, 14);
+    const [crown] = broadleaf(yb, 3, 1);
+    crown.scale(0.72, 1, 0.72);
+    return [crown, tr];
+  }
+  const farPine = yb => { const g = farBlob(yb); g.scale(0.9, 0.55, 0.9); g.translate(0, (1 - yb) * 0.3 + yb * 0.45, 0); return g; };
+  const farBirch = yb => { const g = farBlob(yb); g.scale(0.72, 1, 0.72); return g; };
+  // pořadí: druh (smrk, listnáč, borovice, bříza) + 4 × vzrostlý; [koruna zblízka, koruna zdálky, kmen]
   return [
-    [...spruce(0.16, 6, 9), farCone(0.2)],         // jehličnan
-    [...broadleaf(0.28, 4, 1), farBlob(0.28)],     // listnáč
-    [...spruce(0.4, 6, 9), farCone(0.42)],         // vzrostlý jehličnan – koruna výš
-    [...broadleaf(0.42, 5, 1), farBlob(0.42)],     // vzrostlý listnáč
+    [...spruce(0.12, 6, 9), farCone(0.16)],
+    [...broadleaf(0.28, 4, 1), farBlob(0.28)],
+    [...pine(0.5), farPine(0.5)],
+    [...birch(0.3), farBirch(0.3)],
+    [...spruce(0.38, 6, 9), farCone(0.4)],
+    [...broadleaf(0.42, 5, 1), farBlob(0.42)],
+    [...pine(0.62), farPine(0.62)],
+    [...birch(0.42), farBirch(0.42)],
   ].map(([near, trunk, far]) => [near, far, trunk]);
 }
 let TREES = null;
@@ -385,13 +414,24 @@ function buildTrees(buf) {
   const mat = new THREE.MeshLambertMaterial({ vertexColors: true, side: THREE.DoubleSide });
   const trunkMat = new THREE.MeshLambertMaterial({ vertexColors: true });
   treeGroup = new THREE.Group(); scene.add(treeGroup);
+  // druh: jehličnan → smrk / borovice (světlejší na ortofotu), listnáč → ostatní / bříza (světlejší)
+  const pct = (t, q) => { const v = []; for (let i = 0; i < n; i += 7) if (TREES.t[i] === t) v.push(TREES.c[i]); v.sort((a, b) => a - b); return v[Math.floor(v.length * q)] ?? 255; };
+  const pineC = pct(0, 0.7), birchC = pct(1, 0.66);
+  TREES.sp = new Uint8Array(n);
+  for (let i = 0; i < n; i++) {
+    const jit = ((i * 7919) % 100) / 100 * 14 - 7;   // rozmazat hranici, ať druhy nejsou v pruzích
+    TREES.sp[i] = TREES.t[i] === 0 ? (TREES.h[i] > 10 && TREES.c[i] + jit >= pineC ? 2 : 0) : (TREES.c[i] + jit >= birchC ? 3 : 1);
+  }
+  // stromy na okraji lesa mají korunu až k zemi
+  const edge = (x, y) => { for (const [dx, dy] of [[9, 0], [-9, 0], [0, 9], [0, -9], [6, 6], [-6, 6], [6, -6], [-6, -6]]) if (cAt(x + dx, y + dy) < 2) return true; return false; };
   const NC = Math.ceil(SIZE / CH), buckets = new Map();
   for (let i = 0; i < n; i++) {
-    const k = (Math.min(NC - 1, Math.floor(TREES.y[i] / CH)) * NC + Math.min(NC - 1, Math.floor(TREES.x[i] / CH))) * 4 + TREES.t[i] + (TREES.h[i] > 14 ? 2 : 0);
+    const tall = TREES.h[i] > 14 && !edge(TREES.x[i], TREES.y[i]);
+    const k = (Math.min(NC - 1, Math.floor(TREES.y[i] / CH)) * NC + Math.min(NC - 1, Math.floor(TREES.x[i] / CH))) * 8 + TREES.sp[i] + (tall ? 4 : 0);
     let b = buckets.get(k); if (!b) buckets.set(k, b = []); b.push(i);
   }
   for (const [k, ids] of buckets) {
-    const variant = k & 3, type = variant & 1, cell = k >> 2;
+    const variant = k & 7, sp = variant & 3, type = sp === 0 || sp === 2 ? 0 : 1, cell = k >> 3;
     const near = new THREE.InstancedMesh(geos[variant][0], mat, ids.length);
     const far = new THREE.InstancedMesh(geos[variant][1], mat, ids.length);
     near.setColorAt(0, new THREE.Color());
@@ -399,7 +439,7 @@ function buildTrees(buf) {
     far.instanceMatrix = near.instanceMatrix; far.instanceColor = near.instanceColor; trunk.instanceMatrix = near.instanceMatrix;
     near.raycast = far.raycast = trunk.raycast = () => { };
     const cx = (cell % (NC)) * CH + CH / 2, cy = Math.floor(cell / NC) * CH + CH / 2;
-    const ch = { ids, near, far, trunk, cx, cy, type };
+    const ch = { ids, near, far, trunk, cx, cy, type, sp };
     treeChunks.push(ch);
     treeGroup.add(near, far, trunk);
   }
@@ -421,8 +461,10 @@ function colorTrees() {
       const v = (TREES.c[i] - 60) / 120, jit = ((i * 7919) % 100) / 100;
       const out = mask && !mask[Math.min(MN - 1, (SIZE - TREES.y[i]) / MS | 0) * MN + Math.min(MN - 1, TREES.x[i] / MS | 0)];
       const sat = out ? 0.45 : 1, lit = out ? 0.92 : 1;
-      if (ch.type === 0) col.setHSL(0.31 + jit * 0.04, (0.36 + jit * 0.1) * sat, (0.21 + v * 0.07 + jit * 0.04) * lit);
-      else col.setHSL(0.23 + jit * 0.06, (0.40 + jit * 0.08) * sat, (0.27 + v * 0.07 + jit * 0.04) * lit);
+      if (ch.sp === 0) col.setHSL(0.37 + jit * 0.04, (0.30 + jit * 0.08) * sat, (0.17 + v * 0.05 + jit * 0.03) * lit);        // smrk – tmavý, do modra
+      else if (ch.sp === 2) col.setHSL(0.27 + jit * 0.03, (0.33 + jit * 0.08) * sat, (0.24 + v * 0.05 + jit * 0.04) * lit);   // borovice
+      else if (ch.sp === 3) col.setHSL(0.21 + jit * 0.04, (0.50 + jit * 0.1) * sat, (0.33 + v * 0.06 + jit * 0.05) * lit);    // bříza – světlá
+      else col.setHSL(0.24 + jit * 0.05, (0.40 + jit * 0.08) * sat, (0.26 + v * 0.07 + jit * 0.04) * lit);                    // ostatní listnáče
       ch.near.setColorAt(j, col);
     });
     ch.near.instanceColor.needsUpdate = true;
@@ -439,7 +481,7 @@ function placeTrees(only) {
       p.set(x - HALF, wy(hAt(x, y)) - 0.3, HALF - y);
       const u = ((i * 2654435761) >>> 0) / 4294967296, w = ((i * 40503) % 1000) / 1000;
       e.set((u - 0.5) * 0.06, TREES.rot[i], (w - 0.5) * 0.06); q.setFromEuler(e);   // mírný náklon
-      const k = ch.type === 0 ? 0.82 : 1;   // smrky štíhlejší
+      const k = [0.8, 1, 0.95, 0.8][ch.sp];   // smrky a břízy štíhlejší
       if (treeHidden(x, y)) s.set(0, 0, 0); else s.set(TREES.r[i] * k * (0.88 + 0.24 * u), TREES.h[i] + 0.3, TREES.r[i] * k * (0.88 + 0.24 * w));
       ch.near.setMatrixAt(j, m.compose(p, q, s));
     });
@@ -528,6 +570,7 @@ const MAT = {
   camo: new THREE.MeshLambertMaterial({ color: 0x4d5b38 }), white: new THREE.MeshLambertMaterial({ color: 0xf2f2ee }),
   water: new THREE.MeshLambertMaterial({ color: 0x3f86c4 }), mud: new THREE.MeshLambertMaterial({ color: 0x5e4c37 }),
   bait: new THREE.MeshLambertMaterial({ color: 0x7a3a2b }), hay: new THREE.MeshLambertMaterial({ color: 0xc8b26a }),
+  green: new THREE.MeshLambertMaterial({ color: 0x3e6a52 }),
 };
 function bx(w, h, d, mat, x = 0, y = 0, z = 0) { const m = new THREE.Mesh(new THREE.BoxGeometry(w, h, d), mat); m.position.set(x, y, z); return m; }
 function ladder(g, h, z0, z1) {
@@ -543,13 +586,22 @@ function makeModel(d) {
   let top = 2;
   switch (d.typ) {
     case 'kazatelna': {
-      const H2 = h || 4; legs(g, H2, 0.75, 0.75);
-      g.add(bx(1.8, 0.1, 1.8, MAT.dark, 0, H2, 0));
-      g.add(bx(1.7, 0.95, 1.7, MAT.wood, 0, H2 + 0.5, 0));
-      g.add(bx(1.72, 0.42, 1.72, MAT.glass, 0, H2 + 1.18, 0));
-      g.add(bx(1.7, 0.2, 1.7, MAT.wood, 0, H2 + 1.49, 0));
-      const r = new THREE.Mesh(new THREE.ConeGeometry(1.45, 0.8, 4), MAT.roof); r.rotation.y = Math.PI / 4; r.position.y = H2 + 1.98; g.add(r);
-      ladder(g, H2, 2.1, 0.9); top = H2 + 2.4; break;
+      // jako typická kazatelna v okolí: rozkročené nohy se zavětrováním, zelená kabina, průzor, pultová střecha
+      const H2 = h || 4, wb = 1.25, wt = 0.72;
+      const beam = (x0, y0, z0, x1, y1, z1, t = 0.12) => { const a = new THREE.Vector3(x0, y0, z0), b = new THREE.Vector3(x1, y1, z1), m = bx(t, a.distanceTo(b), t, MAT.wood);
+        m.position.copy(a).add(b).multiplyScalar(0.5); m.quaternion.setFromUnitVectors(new THREE.Vector3(0, 1, 0), b.clone().sub(a).normalize()); g.add(m); };
+      const C = [[-1, -1], [1, -1], [1, 1], [-1, 1]];
+      for (const [sx, sz] of C) beam(sx * wb, 0, sz * wb, sx * wt, H2, sz * wt, 0.14);
+      for (let i = 0; i < 4; i++) { const [ax, az] = C[i], [bx2, bz] = C[(i + 1) % 4], f = 0.35;   // kříže a vodorovná
+        const lo = (sx, sz) => [sx * (wb - (wb - wt) * f), H2 * f, sz * (wb - (wb - wt) * f)];
+        beam(ax * wb, 0.05, az * wb, bx2 * wt, H2 * 0.95, bz * wt, 0.07); beam(bx2 * wb, 0.05, bz * wb, ax * wt, H2 * 0.95, az * wt, 0.07);
+        beam(...lo(ax, az), ...lo(bx2, bz), 0.08); }
+      g.add(bx(1.9, 0.1, 1.9, MAT.dark, 0, H2, 0));
+      g.add(bx(1.7, 1.0, 1.7, MAT.green, 0, H2 + 0.55, 0));
+      g.add(bx(1.72, 0.22, 1.72, MAT.glass, 0, H2 + 1.18, 0));   // průzor dokola
+      g.add(bx(1.7, 0.3, 1.7, MAT.green, 0, H2 + 1.44, 0));
+      const r = bx(2.1, 0.08, 2.2, MAT.roof, 0, H2 + 1.68, 0); r.rotation.x = -0.12; g.add(r);
+      ladder(g, H2, 2.2, 0.9); top = H2 + 2.1; break;
     }
     case 'posed': {
       const H2 = h || 3; legs(g, H2, 0.6, 0.5);
