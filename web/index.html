@@ -89,6 +89,18 @@ label.f>*{margin-top:4px;color:var(--ink);font-weight:400}
 .pin.sel{outline:3px solid var(--acc)}
 .pin.compact span{display:none}
 .pin.compact{padding:3px}
+.wnow{display:flex;gap:12px;align-items:center;margin:4px 0 6px;line-height:1.35}
+.warr{display:grid;place-items:center;width:48px;height:48px;border-radius:50%;background:#6b4aa8;color:#fff;font-size:28px;font-weight:700;flex:none}
+#windStrip{display:grid;grid-template-columns:repeat(6,minmax(0,1fr));gap:4px;margin:8px 0 2px}
+#windStrip button{border:1px solid var(--line);background:var(--panel2);border-radius:8px;padding:4px 0;display:flex;flex-direction:column;align-items:center;line-height:1.15;min-height:58px;color:inherit}
+#windStrip button span{font-size:18px;font-weight:700;color:#6b4aa8;display:inline-block}
+#windStrip button small{font-size:12px;color:var(--mut)}
+#windStrip button[aria-pressed=true]{background:#6b4aa8;border-color:#6b4aa8}
+#windStrip button[aria-pressed=true] *{color:#fff}
+label.chk{display:flex;gap:7px;align-items:center;font-size:14px;font-weight:600;min-height:36px}
+label.chk input{width:20px;height:20px;accent-color:var(--forest2)}
+.wrep{font-size:13.5px;border-radius:9px;padding:8px 10px;margin:8px 0 0;background:var(--panel2);border-left:4px solid #6b4aa8}
+.wrep.ok{border-left-color:#2e8b57}.wrep.warn{border-left-color:var(--warn,#c98a00)}.wrep.bad{border-left-color:var(--bad,#c0392b)}
 .pin.bar b{background:#fff!important;color:#c8261e;font-size:14px;border-color:#c8261e}
 
 #hud{position:absolute;right:14px;bottom:18px;display:flex;flex-direction:column;gap:8px;z-index:3}
@@ -228,7 +240,11 @@ body.drvon #hud,body.drvon #mnav,body.drvon #mtitle,body.drvon #coord{display:no
    <div id="sunBox" class="kv"></div>
    <p class="note" style="margin:6px 0 0">Časy platí pro střed honitby. Soumrak je občanský (slunce 6° pod obzorem).</p>
    <div class="sec">Vítr</div>
-   <p class="note" style="margin:0">Odkud fouká? U vybraného zařízení se ukáže, kam se nese pach.</p>
+   <div id="windNow"></div>
+   <label class="f">Kdy půjdeš?<select id="windTime" disabled><option value="">Teď</option></select></label>
+   <div id="windStrip"></div>
+   <p class="note" id="windMeta" style="margin:4px 0 0"></p>
+   <p class="note" style="margin:10px 0 0">Nebo nastav směr ručně (třeba podle toho, co cítíš na místě). U vybraného zařízení se ukáže, kam se nese pach, a trasy přicházejí po větru.</p>
    <div id="windrose"></div>
    <div class="sec">Jízda a chůze</div>
    <p class="note" style="margin:0 0 8px">Sedni do auta nebo jdi pěšky kamkoli po honitbě. Trasu k zařízení najdeš v jeho detailu pod „Cesta sem“.</p>

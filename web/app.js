@@ -944,10 +944,11 @@ function nearestRoad(x, y, R = 30, ok = null) {
   }
   return best;
 }
-const carOk = (e, i) => RCLS[e.k].car > 0 && !NET.blocked.has(i);
+let QUIET = null;   // úseky, kam autem při tichém příchodu nejezdit (blízko cíle)
+const carOk = (e, i) => RCLS[e.k].car > 0 && !NET.blocked.has(i) && !QUIET?.has(i);
 function edgeCost(e, i, fwd, mode) {
   if (mode === 'car') return carOk(e, i) ? e.len / (RCLS[e.k].car * 0.72 / 3.6) : Infinity;
-  return fwd ? e.wf : e.wb;
+  return (fwd ? e.wf : e.wb) * (PEN?.get(i) ?? 1);
 }
 function pointOn(e, s) {
   const P = e.pts, cum = e.cum; let j = 1;
@@ -1016,40 +1017,57 @@ function stepsToPts(steps) {
 }
 const sumSteps = (steps, mode) => steps.reduce((a, s) => { const e = NET.E[s.e], f = Math.abs(s.s1 - s.s0) / (e.len || 1); return a + edgeCost(e, s.e, s.s1 >= s.s0, mode) * f; }, 0);
 
-// hlavní plánovač: from = {x,y} nebo 'silnice'; to = {x,y}
-function planRoute(from, to, mode) {
+// hlavní plánovač: from = {x,y} nebo 'silnice'; to = {x,y}; opt.pen = ohled na vítr, opt.off = pěšky i mimo cesty
+function planRoute(from, to, mode, opt = {}) {
   if (!NET) return { err: 'Síť cest se ještě načítá.' };
+  PEN = opt.pen ? edgePen(opt.pen, to) : null;
+  QUIET = null;
+  if (opt.quiet) { QUIET = new Set(); NET.E.forEach((e, i) => { for (const p of e.pts) if (Math.hypot(p[0] - to.x, p[1] - to.y) < QUIET_R) { QUIET.add(i); break; } }); }
+  try { return planInner(from, to, mode, opt.off ? offroadGrid(to, opt.pen) : null); } finally { PEN = null; QUIET = null; }
+}
+function stepsRevEnd(prev, n) { const st = []; while (prev[n]) { st.push(prev[n].step); n = prev[n].u; } return { st, end: n }; }
+function planInner(from, to, mode, grid) {
   const N = NET.nodes.length, S = N, T = N + 1;
   const tSnapW = nearestRoad(to.x, to.y, 400) || nearestRoad(to.x, to.y, Infinity);
   if (!tSnapW) return { err: 'V okolí cíle není žádná cesta.' };
-  const offT = tSnapW.d;
-  const legs = [];
-  const fromRoad = from === 'silnice';
+  const offT = tSnapW.d, legs = [], fromRoad = from === 'silnice';
   const publicSrc = () => { const src = new Map(); NET.E.forEach((e, i) => { if (e.k <= 1 && !NET.blocked.has(i)) { src.set(e.a, 0); src.set(e.b, 0); } }); return [...src]; };
-  // pěšky od cíle (zpětně) – kolik času je z každého uzlu k cíli
+  const walkOff = (x, y, d) => grid ? grid.at(x, y) : d / (WALK_OFF / 3.6);   // čas od místa na cestě k cíli mimo síť
+  // pěšky od cíle (zpětně): zdrojem je cíl a s mřížkou i všechny uzly v jejím dosahu
   const fwW = new Map(), bwW = new Map();
   linkVirtual(fwW, bwW, T, tSnapW, 'walk');
-  const toT = dijkstra([[T, offT / (WALK_OFF / 3.6)]], 'walk', bwW, true);
+  const wsrc = [[T, walkOff(tSnapW.x, tSnapW.y, offT)]];
+  if (grid) NET.nodes.forEach(([x, y], n) => { if (Math.abs(x - to.x) < grid.R - 15 && Math.abs(y - to.y) < grid.R - 15) { const c = grid.at(x, y); if (c < Infinity) wsrc.push([n, c]); } });
+  const nodePt = n => [NET.nodes[n][0], NET.nodes[n][1], -1];
+  // dokončení pěší cesty z uzlu, kde končí cesta po síti
+  const tail = end => end === T ? (grid ? grid.path(tSnapW.x, tSnapW.y) : offT > 3 ? [[to.x, to.y, -1]] : []) : grid.path(NET.nodes[end][0], NET.nodes[end][1]);
+  const walkFrom = (prev, n, startPt) => {
+    const { st, end } = stepsRevEnd(prev, n);
+    let pts = stepsToPts(st);
+    if (!pts.length && startPt) pts = [startPt];
+    return pts.concat(tail(end));
+  };
   if (mode === 'walk') {
-    let startPts = [], best, steps;
+    let pts, best;
     if (fromRoad) {
+      const toT = dijkstra(wsrc, 'walk', bwW, true);
       let bn = -1, bd = Infinity; for (const [n] of publicSrc()) if (toT.dist[n] < bd) { bd = toT.dist[n]; bn = n; }
       if (bn < 0) return { err: 'Nenašel jsem cestu od silnice.' };
-      steps = stepsRev(toT.prev, bn); best = bd;
+      pts = walkFrom(toT.prev, bn, nodePt(bn)); best = bd;
     } else {
       const sn = nearestRoad(from.x, from.y, 400) || nearestRoad(from.x, from.y, Infinity);
       linkVirtual(fwW, bwW, S, sn, 'walk'); linkSame(fwW, bwW, S, sn, T, tSnapW, 'walk');
-      const r = dijkstra([[T, offT / (WALK_OFF / 3.6)]], 'walk', bwW, true);
-      if (r.dist[S] === Infinity) return { err: 'Pěšky se k cíli po cestách nedostaneš.' };
-      steps = stepsRev(r.prev, S); best = r.dist[S] + sn.d / (WALK_OFF / 3.6);
-      if (sn.d > 3) startPts = [[from.x, from.y, -1]];
+      const r = dijkstra(wsrc, 'walk', bwW, true);
+      const viaNet = r.dist[S] + sn.d / (WALK_OFF / 3.6), direct = grid ? grid.at(from.x, from.y) : Infinity;
+      if (Math.min(viaNet, direct) === Infinity) return { err: 'Pěšky se k cíli nedostaneš.' };
+      if (direct <= viaNet) { pts = grid.path(from.x, from.y); best = direct; }
+      else { pts = walkFrom(r.prev, S, [sn.x, sn.y, sn.k]); if (sn.d > 3) pts.unshift([from.x, from.y, -1]); best = viaNet; }
     }
-    let pts = [...startPts, ...stepsToPts(steps)];
-    if (offT > 3) pts.push([to.x, to.y, -1]);
     legs.push({ mode: 'walk', pts });
     return finishRoute(legs, best);
   }
-  // autem: dojet k cestě, odkud je to k cíli nejrychleji, a dojít pěšky
+  // autem: dojet tam, odkud je to k cíli pěšky nejrychleji, a dojít
+  const toT = dijkstra(wsrc, 'walk', bwW, true);
   const fwC = new Map(), bwC = new Map();
   let srcs, sSnap = null;
   if (fromRoad) srcs = publicSrc();
@@ -1063,18 +1081,19 @@ function planRoute(from, to, mode) {
   const car = dijkstra(srcs, 'car', fwC);
   const PARK = 45;   // s – zaparkovat a vystoupit
   let bn = -1, bt = Infinity;
-  for (let n = 0; n < N; n++) { const t = car.dist[n] + toT.dist[n] + PARK; if (t < bt) { bt = t; bn = n; } }
+  for (let n = 0; n < N; n++) { const t = car.dist[n] + toT.dist[n] + PARK; if (t < bt && !(QUIET && Math.hypot(NET.nodes[n][0] - to.x, NET.nodes[n][1] - to.y) < QUIET_R)) { bt = t; bn = n; } }
   let directT = Infinity;
-  if (tSnapC) directT = car.dist[T] + tSnapC.d / (WALK_OFF / 3.6) + (tSnapC.d > 8 ? PARK : 0);
+  if (tSnapC && !QUIET) directT = car.dist[T] + walkOff(tSnapC.x, tSnapC.y, tSnapC.d) + (tSnapC.d > 8 ? PARK : 0);
   let carSteps, walkPts = [], total;
   if (directT <= bt) {
     if (directT === Infinity) return { err: 'Autem se k cíli nedostaneš – zkus pěšky.' };
     carSteps = stepsFwd(car.prev, T); total = directT;
-    if (tSnapC.d > 3) walkPts = [[tSnapC.x, tSnapC.y, -1], [to.x, to.y, -1]];
+    if (grid) walkPts = grid.path(tSnapC.x, tSnapC.y);
+    else if (tSnapC.d > 3) walkPts = [[tSnapC.x, tSnapC.y, -1], [to.x, to.y, -1]];
   } else {
     if (bn < 0) return { err: 'Autem se k cíli nedostaneš – zkus pěšky.' };
     carSteps = stepsFwd(car.prev, bn); total = bt;
-    walkPts = stepsToPts(stepsRev(toT.prev, bn)); if (offT > 3) walkPts.push([to.x, to.y, -1]);
+    walkPts = walkFrom(toT.prev, bn, nodePt(bn));
   }
   const cp = stepsToPts(carSteps);
   if (cp.length > 1) legs.push({ mode: 'car', pts: cp });
@@ -1147,19 +1166,39 @@ const fmtKm = m => m < 950 ? Math.round(m / 10) * 10 + ' m' : (m / 1000).toFixed
 const fmtMin = s => s < 90 ? '1 min' : s < 3600 ? Math.round(s / 60) + ' min' : Math.floor(s / 3600) + ' h ' + Math.round(s % 3600 / 60) + ' min';
 
 function openRoute(target) {
-  route = { target, from: store.get('rFrom', 'silnice'), mode: store.get('rMode', 'car'), res: null };
+  route = { target, from: store.get('rFrom', 'silnice'), mode: store.get('rMode', 'car'), wind: store.get('rWind', true), off: store.get('rOff', true), res: null };
   if (route.from !== 'silnice') route.from = 'silnice';
   calcRoute();
 }
-function calcRoute() {
+function calcRoute(fly = true) {
   const from = route.from === 'silnice' ? 'silnice' : route.from.pt;
-  route.res = planRoute(from, route.target, route.mode);
+  const pen = route.wind ? makeWindPen(route.target) : null;
+  route.res = planRoute(from, route.target, route.mode, { pen, off: route.off, quiet: route.wind });
+  route.rep = null;
+  if (route.res.legs && pen) {
+    route.rep = windReport(route.res.legs, route.target, pen);
+    const base = planRoute(from, route.target, route.mode, { off: route.off, quiet: true });
+    if (base.legs && route.rep) { route.rep.extra = route.res.legs.reduce((a, L) => a + L.t, 0) - base.legs.reduce((a, L) => a + L.t, 0); route.rep.baseRep = windReport(base.legs, route.target, pen); }
+  }
   drawRoute(); renderRoute();
-  if (route.res.legs) {
+  if (route.res.legs && fly) {
     let x0 = Infinity, x1 = -Infinity, y0 = Infinity, y1 = -Infinity;
     for (const L of route.res.legs) for (const [x, y] of L.pts) { x0 = Math.min(x0, x); x1 = Math.max(x1, x); y0 = Math.min(y0, y); y1 = Math.max(y1, y); }
-    if (!drv.on) flyTo((x0 + x1) / 2, (y0 + y1) / 2, Math.max(700, Math.hypot(x1 - x0, y1 - y0) * 1.5), 0.7);
+    if (!drv.on) flyTo((x0 + x1) / 2, (y0 + y1) / 2, Math.max(700, Math.hypot(x1 - x0, y1 - y0) * (isMobile ? 1.6 : 1.9)), 0.7);
   }
+}
+function windHtml() {
+  if (!route.wind) return '';
+  if (wind == null) return `<p class="wrep">Směr větru neznám – předpověď zatím není, nastav ho v Nástrojích → Vítr.</p>`;
+  const r = route.rep, wtxt = `Vítr ${windSrc === 'manual' ? '(ručně) ' : ''}${fmtWind(wind, windSpd)}${windSrc === 'auto' ? (windAt ? ' · ' + dayLbl(windAt) + ' ' + hhmm(windAt) : ' · teď') : ''}.`;
+  if (!r) return `<p class="wrep">${esc(wtxt)}</p>`;
+  let cls = 'ok', msg;
+  if (r.standBad) { cls = 'bad'; msg = 'S tímhle větrem je místo nevhodné: fouká od kazatelny přímo do prostoru, kam se díváš, takže zvěř tě navětří, ať přijdeš odkudkoli.'; }
+  else if (r.bad > 60) { cls = 'warn'; msg = `Na posledních ${fmtKm(r.tot)} ti vítr asi ${fmtKm(r.bad)} nese pach k místu, kam se díváš. Lepší příchod s tímhle větrem tu není.`; }
+  else msg = 'Příchod je v pořádku: pach se nese mimo prostor před kazatelnou.';
+  if (r.front > 40) msg += ` Trasa jde ${fmtKm(r.front)} přes výhled před kazatelnou.`;
+  if (r.extra > 50 && r.baseRep && r.baseRep.bad > r.bad + 40) msg += ` Kvůli větru je o ${fmtMin(r.extra)} delší, ale obchází úsek, kde by tě zvěř navětřila.`;
+  return `<p class="wrep ${cls}">${esc(wtxt)} ${esc(msg)}</p>`;
 }
 function closeRoute() { route = null; drawRoute(); if (selected && devices.get(selected)) renderDetail(); else closeDetail(); }
 function renderRoute() {
@@ -1176,7 +1215,7 @@ function renderRoute() {
     }).join('');
     const tot = r.legs.reduce((a, L) => a + L.t, 0) + (r.legs.length > 1 ? 45 : 0);
     const park = r.legs.length > 1 && r.legs[0].mode === 'car';
-    body = `<dl class="kv">${rows}<dt>Celkem</dt><dd><b>${fmtMin(tot)}</b></dd></dl>
+    body = `<dl class="kv">${rows}<dt>Celkem</dt><dd><b>${fmtMin(tot)}</b></dd></dl>${windHtml()}
      ${park ? `<p class="note">Auto nech u modrého <b>P</b>, dál pěšky (žlutá čárkovaná).</p>` : ''}
      <div class="acts" style="margin-top:8px"><button class="btn acc" id="rPlay">▶ Projet ve 3D</button><button class="btn" id="rDrive">${r.legs[0].mode === 'car' ? 'Řídit sám' : 'Jít sám'}</button></div>`;
   }
@@ -1184,13 +1223,18 @@ function renderRoute() {
   <div class="body">
    <div class="seg" id="rMode"><button data-m="car" aria-pressed="${route.mode === 'car'}">🚗 Autem + pěšky</button><button data-m="walk" aria-pressed="${route.mode === 'walk'}">🚶 Jen pěšky</button></div>
    <label class="f">Odkud<select id="rFrom"><option value="silnice" ${route.from === 'silnice' ? 'selected' : ''}>Od nejbližší silnice (nejrychleji)</option><option value="mapa" ${route.from?.kind === 'mapa' ? 'selected' : ''}>${route.from?.kind === 'mapa' ? 'Z vybraného místa na mapě' : 'Vybrat místo na mapě…'}</option>${opts ? `<optgroup label="Od zařízení">${opts}</optgroup>` : ''}</select></label>
+   <div class="row" style="margin-top:8px;gap:14px"><label class="chk"><input type="checkbox" id="rWind" ${route.wind ? 'checked' : ''}> Tichý příchod po větru</label><label class="chk"><input type="checkbox" id="rOff" ${route.off ? 'checked' : ''}> Pěšky i mimo cesty</label></div>
+   ${route.wind ? `<label class="f">Kdy půjdeš? (vítr)<select id="rTime" ${windFc ? '' : 'disabled'}>${windTimeOpts()}</select></label>` : ''}
    <div style="margin-top:10px">${body}</div>
-   <p class="note" style="margin-top:10px">Časy jsou orientační. Autem jen po silnicích a lesních cestách, průseky pěšky. Závory a rozbité úseky zakresli v Nástrojích → Jízda a chůze, trasy se jim pak vyhnou.</p>
+   <p class="note" style="margin-top:10px">${route.wind ? 'Tichý příchod: auto zůstane aspoň 200 m od místa a pěší trasa se vyhne místům, odkud by vítr nesl pach do prostoru před kazatelnou, i průchodu jejím výhledem. ' : ''}Časy jsou orientační. Autem jen po silnicích a lesních cestách, průseky pěšky. Závory a rozbité úseky zakresli v Nástrojích → Jízda a chůze, trasy se jim pak vyhnou.</p>
   </div>`;
   el.querySelector('h2').textContent = 'Cesta k: ' + (t.name || 'cíl');
   detailOn(true);
   el.querySelector('.x').onclick = closeRoute;
   for (const b of el.querySelectorAll('#rMode button')) b.onclick = () => { route.mode = b.dataset.m; store.set('rMode', route.mode); calcRoute(); };
+  el.querySelector('#rWind').onchange = e => { route.wind = e.target.checked; store.set('rWind', route.wind); calcRoute(false); };
+  el.querySelector('#rOff').onchange = e => { route.off = e.target.checked; store.set('rOff', route.off); calcRoute(false); };
+  el.querySelector('#rTime')?.addEventListener('change', e => { windAt = e.target.value ? +e.target.value : null; windSrc = 'auto'; applyWind(); });
   el.querySelector('#rFrom').onchange = e => {
     const v = e.target.value;
     if (v === 'silnice') { route.from = 'silnice'; calcRoute(); }
@@ -1556,6 +1600,153 @@ function bindDriveUI() {
   }
 }
 
+// ---------- předpověď větru (MET Norway, zapisuje ji plánovaná úloha do db: nastaveni/vitr) ----------
+let windFc = null;                 // { upd, zdroj, h: [[ms, odkud°, m/s, °C, oblačnost %, srážky mm/h]] }
+let windSrc = 'auto';              // 'auto' podle předpovědi, 'manual' ručně z růžice
+let windAt = null;                 // vybraný čas (ms); null = teď
+let windSpd = null;
+const DAYS = ['ne', 'po', 'út', 'st', 'čt', 'pá', 'so'];
+const hhmm = ms => { const d = new Date(ms); return `${d.getHours()}:${String(d.getMinutes()).padStart(2, '0')}`; };
+const dayLbl = ms => { const d = new Date(ms), t = new Date(); const dd = Math.round((new Date(d.getFullYear(), d.getMonth(), d.getDate()) - new Date(t.getFullYear(), t.getMonth(), t.getDate())) / 864e5); return dd === 0 ? 'dnes' : dd === 1 ? 'zítra' : DAYS[d.getDay()] + ' ' + d.getDate() + '.'; };
+function fcAt(ms) {
+  const h = windFc?.h; if (!h?.length) return null;
+  if (ms < h[0][0] - 2 * 36e5 || ms > h[h.length - 1][0] + 3 * 36e5) return null;
+  let i = 0; while (i < h.length - 1 && h[i + 1][0] <= ms) i++;
+  const a = h[i], b = h[Math.min(i + 1, h.length - 1)], t = b[0] > a[0] ? Math.max(0, Math.min(1, (ms - a[0]) / (b[0] - a[0]))) : 0;
+  const ax = Math.sin(a[1] * Math.PI / 180) * a[2], ay = Math.cos(a[1] * Math.PI / 180) * a[2], bx = Math.sin(b[1] * Math.PI / 180) * b[2], by = Math.cos(b[1] * Math.PI / 180) * b[2];
+  const x = ax + (bx - ax) * t, y = ay + (by - ay) * t;
+  return { dir: (Math.atan2(x, y) * 180 / Math.PI + 360) % 360, spd: a[2] + (b[2] - a[2]) * t, temp: a[3] + (b[3] - a[3]) * t, cloud: a[4], prec: a[5] };
+}
+function applyWind() {
+  if (windSrc === 'auto') { const f = fcAt(windAt ?? Date.now()); wind = f ? Math.round(f.dir) : null; windSpd = f ? f.spd : null; }
+  for (const x of $('#windrose').children) x.setAttribute('aria-pressed', windSrc === 'manual' && x.dataset.w !== 'off' && +x.dataset.w === wind);
+  renderWind(); compose();
+  if (route) calcRoute(false); else if (selected && !editing) renderDetail();
+}
+const windWord = s => s == null ? '' : s < 1 ? 'bezvětří' : s < 3 ? 'slabý' : s < 6 ? 'mírný' : s < 10 ? 'čerstvý' : 'silný';
+const fmtWind = (dir, spd) => `od ${dirOf(dir)}${spd != null ? ` · ${String(spd.toFixed(1)).replace('.', ',')} m/s (${windWord(spd)})` : ''}`;
+function windTimeOpts() {
+  const h = windFc?.h || [], now = Date.now(), out = [`<option value="">Teď</option>`];
+  for (const r of h) if (r[0] > now && r[0] < now + 50 * 36e5) out.push(`<option value="${r[0]}" ${windAt === r[0] ? 'selected' : ''}>${dayLbl(r[0])} ${hhmm(r[0])} · od ${dirOf(r[1])} ${String(r[2].toFixed(1)).replace('.', ',')} m/s</option>`);
+  return out.join('');
+}
+function renderWind() {
+  const box = $('#windNow'); if (!box) return;
+  const f = fcAt(windAt ?? Date.now()), age = windFc?.upd ? (Date.now() - Date.parse(windFc.upd)) / 36e5 : null;
+  let html = '';
+  if (windSrc === 'manual') html = `<p class="wnow"><b>${wind != null ? 'Ručně: vítr od ' + esc(DIRNAME[dirOf(wind)]) : 'Bez větru'}</b></p>${windFc ? '<button class="btn small" id="windAuto">Podle předpovědi</button>' : ''}`;
+  else if (f) html = `<div class="wnow"><span class="warr" style="transform:rotate(${(f.dir + 180).toFixed(0)}deg)">↑</span><div><b>Vítr od ${esc(DIRNAME[dirOf(f.dir)])}</b><br>${String(f.spd.toFixed(1)).replace('.', ',')} m/s – ${windWord(f.spd)} · ${Math.round(f.temp)} °C${f.prec > 0.05 ? ' · srážky' : ''}<br><small>${windAt ? dayLbl(windAt) + ' ' + hhmm(windAt) : 'teď'}</small></div></div>`;
+  else html = `<p class="note">${windFc ? 'Předpověď je stará – vyber směr ručně.' : 'Předpověď zatím není k dispozici – vyber směr ručně.'}</p>`;
+  box.innerHTML = html;
+  box.querySelector('#windAuto')?.addEventListener('click', () => { windSrc = 'auto'; applyWind(); });
+  const sel = $('#windTime'); sel.innerHTML = windTimeOpts(); sel.disabled = !windFc;
+  const strip = $('#windStrip'), h = (windFc?.h || []).filter(r => r[0] > Date.now() - 36e5).filter((r, i) => i % 3 === 0).slice(0, 12);
+  strip.innerHTML = h.map(r => `<button data-t="${r[0]}" aria-pressed="${windAt === r[0]}" title="${dayLbl(r[0])} ${hhmm(r[0])}: vítr od ${DIRNAME[dirOf(r[1])]}, ${r[2].toFixed(1)} m/s"><small>${hhmm(r[0])}</small><span style="transform:rotate(${(r[1] + 180).toFixed(0)}deg)">↑</span><small>${Math.round(r[2])}</small></button>`).join('');
+  $('#windMeta').textContent = windFc ? `Předpověď ${windFc.zdroj || 'MET Norway (yr.no)'} pro střed honitby, aktualizováno ${dayLbl(Date.parse(windFc.upd))} ${hhmm(Date.parse(windFc.upd))}${age > 12 ? ' – může být neaktuální' : ''}. Šipka ukazuje, kam vítr fouká; číslo je rychlost v m/s.` : '';
+}
+function bindWindUI() {
+  $('#windTime').onchange = e => { windAt = e.target.value ? +e.target.value : null; windSrc = 'auto'; applyWind(); };
+  $('#windStrip').onclick = e => { const b = e.target.closest('button'); if (!b) return; windAt = +b.dataset.t === windAt ? null : +b.dataset.t; windSrc = 'auto'; applyWind(); };
+  setInterval(() => { if (windSrc === 'auto' && windAt == null && windFc) applyWind(); }, 10 * 60e3);
+}
+
+// ---------- příchod po větru a chůze mimo cesty ----------
+// pen(x, y) ≥ 1: jak moc je místo nevhodné pro příchod k cíli – vítr odsud nese pach do prostoru, který se z kazatelny sleduje,
+// nebo jde člověk přímo přes výhled před kazatelnou
+function makeWindPen(t) {
+  if (wind == null) return null;
+  const to = (wind + 180) * Math.PI / 180, wx = Math.sin(to), wyy = Math.cos(to);
+  const d = t.id && devices.get(t.id);
+  const sm = d && TYPES[d.typ]?.dir && d.smer != null && d.smer !== '' ? (+d.smer) * Math.PI / 180 : null;
+  const Q = sm != null ? { x: t.x + Math.sin(sm) * 90, y: t.y + Math.cos(sm) * 90 } : { x: t.x, y: t.y };
+  const k = windSpd == null ? 1 : Math.max(0.4, Math.min(1.3, windSpd / 3));   // za bezvětří pach stojí, při větru letí daleko
+  const pen = (x, y) => {
+    const dT = Math.hypot(x - t.x, y - t.y); if (dT > 550) return 1;
+    const qx = Q.x - x, qy = Q.y - y, qd = Math.hypot(qx, qy);
+    let p = 1;
+    if (qd > 5) { const c = (qx * wx + qy * wyy) / qd; if (c > 0.3) p += 6 * k * (c - 0.3) / 0.7 * (1 - dT / 550); }
+    if (sm != null && dT > 12 && dT < 200) { const a = Math.atan2(x - t.x, y - t.y); if (Math.abs(angDiff(a, sm)) < 0.75) p += 4 * (1 - dT / 200); }
+    return p;
+  };
+  pen.Q = Q; pen.sm = sm; pen.wx = wx; pen.wy = wyy;
+  return pen;
+}
+let PEN = null;
+const QUIET_R = 200;   // m – při tichém příchodu nechat auto aspoň tak daleko   // Map: úsek → násobek času pěšky
+function edgePen(pen, t) {
+  if (!pen) return null;
+  const m = new Map();
+  NET.E.forEach((e, i) => {
+    let near = false; for (const p of e.pts) if (Math.abs(p[0] - t.x) < 600 && Math.abs(p[1] - t.y) < 600) { near = true; break; }
+    if (!near) return;
+    let s = 0, n = 0;
+    for (let d = 0; d <= e.len; d += 10) { const [x, y] = pointOn(e, d); s += pen(x, y); n++; }
+    const f = s / n; if (f > 1.01) m.set(i, f);
+  });
+  return m;
+}
+// mřížka 10 m kolem cíle: čas pěšky k cíli i lesem a loukou (sklon, hustota porostu, vítr)
+function offroadGrid(t, pen) {
+  const R = 900, CS = 10, n = Math.ceil(2 * R / CS) + 1, x0 = t.x - R, y0 = t.y - R, N = n * n;
+  const cost = new Float32Array(N), hh = new Float32Array(N), road = new Int8Array(N);
+  for (let j = 0; j < n; j++) for (let i = 0; i < n; i++) {
+    const k = j * n + i, x = x0 + i * CS, y = y0 + j * CS;
+    if (!inside(x, y)) { cost[k] = Infinity; continue; }
+    hh[k] = hAt(x, y);
+    const sn = nearestRoad(x, y, 4), c = cAt(x, y);
+    road[k] = sn && sn.d < RCLS[sn.k].w + 1 ? sn.k : -1;
+    const v = road[k] >= 0 ? 5 : c < 1 ? 3.6 : c < 7 ? 1.6 : 3.0;   // km/h po rovině: cesta, louka, mlází, vzrostlý les
+    cost[k] = 3.6 / v * (pen ? pen(x, y) : 1);
+  }
+  const dist = new Float32Array(N).fill(Infinity), prev = new Int32Array(N).fill(-1), hp = new Heap();
+  const ti = Math.round((t.x - x0) / CS), tj = Math.round((t.y - y0) / CS), tk = tj * n + ti;
+  dist[tk] = 0; hp.push(0, tk);
+  const NB = [[1, 0, 1], [-1, 0, 1], [0, 1, 1], [0, -1, 1], [1, 1, 1.4142], [1, -1, 1.4142], [-1, 1, 1.4142], [-1, -1, 1.4142]];
+  while (hp.size) {
+    const [d, u] = hp.pop(); if (d > dist[u]) continue;
+    const ui = u % n, uj = (u - ui) / n;
+    for (const [di, dj, f] of NB) {
+      const vi = ui + di, vj = uj + dj; if (vi < 0 || vj < 0 || vi >= n || vj >= n) continue;
+      const v = vj * n + vi; if (cost[v] === Infinity) continue;
+      const L = CS * f, sl = (hh[u] - hh[v]) / L;   // jdu z v do u
+      const c = d + L * (cost[u] + cost[v]) / 2 / (Math.exp(-3.5 * Math.abs(sl + 0.05)) / Math.exp(-0.175));
+      if (c < dist[v]) { dist[v] = c; prev[v] = u; hp.push(c, v); }
+    }
+  }
+  const cell = (x, y) => { const i = Math.round((x - x0) / CS), j = Math.round((y - y0) / CS); return i < 0 || j < 0 || i >= n || j >= n ? -1 : j * n + i; };
+  return {
+    at: (x, y) => { const k = cell(x, y); return k < 0 ? Infinity : dist[k]; },
+    path(x, y) {
+      let k = cell(x, y); const pts = [[x, y, -1]];
+      for (let g = 0; k >= 0 && k !== tk && g < 20000; g++) { k = prev[k]; if (k < 0) break; const i = k % n; pts.push([x0 + i * CS, y0 + (k - i) / n * CS, road[k]]); }
+      pts.push([t.x, t.y, -1]);
+      // vyhlazení schodů mřížky
+      let p = pts;
+      for (let it = 0; it < 2; it++) { const q = [p[0]]; for (let j = 0; j < p.length - 1; j++) { const a = p[j], b = p[j + 1]; q.push([a[0] * 0.75 + b[0] * 0.25, a[1] * 0.75 + b[1] * 0.25, b[2]], [a[0] * 0.25 + b[0] * 0.75, a[1] * 0.25 + b[1] * 0.75, b[2]]); } q.push(p[p.length - 1]); p = q; }
+      return p;
+    },
+    R, x0, y0,
+  };
+}
+// jak dobrý je příchod: podíl posledních 400 m, kdy vítr nese pach do sledovaného prostoru
+function windReport(legs, t, pen) {
+  if (!pen || wind == null) return null;
+  const L = legs[legs.length - 1]; if (L.mode !== 'walk') return null;
+  let bad = 0, tot = 0, front = 0;
+  for (let j = 1; j < L.pts.length; j++) {
+    const [x, y] = L.pts[j], d = L.cum[j] - L.cum[j - 1], dT = Math.hypot(x - t.x, y - t.y);
+    if (dT > 400 || dT < 15) continue;
+    tot += d;
+    const qx = pen.Q.x - x, qy = pen.Q.y - y, qd = Math.hypot(qx, qy) || 1;
+    if ((qx * pen.wx + qy * pen.wy) / qd > 0.5) bad += d;
+    if (pen.sm != null && dT < 200 && Math.abs(angDiff(Math.atan2(x - t.x, y - t.y), pen.sm)) < 0.75) front += d;
+  }
+  // fouká od kazatelny do prostoru, který sleduje? (pak se pach odtud nese zvěři pod nos, ať se přijde odkudkoli)
+  let standBad = false;
+  if (pen.sm != null) standBad = Math.sin(pen.sm) * pen.wx + Math.cos(pen.sm) * pen.wy > 0.6;
+  return { bad, tot, front, standBad };
+}
+
 // ---------- výhled (viditelnost z místa) ----------
 function computeViewshed(d) {
   const R = 600, l = d.loc, eye = (TYPES[d.typ]?.dir ? (+d.vyska || TYPES[d.typ].h) + 1.5 : 1.7);
@@ -1614,6 +1805,11 @@ async function initDB() {
     if (selected && devices.get(selected) && !editing && !route) renderDetail();
     restoreSelection();
   }, err => { clearTimeout(timer); status('off', 'Sdílená data nejsou dostupná'); });
+  db.doc('nastaveni/vitr').onSnapshot(s => {
+    const d = s.exists ? s.data() : null;
+    windFc = d && Array.isArray(d.h) && d.h.length ? d : null;
+    applyWind();
+  }, () => { });
   db.collection('zavory').onSnapshot(snap => {
     for (const ch of snap.docChanges()) { if (ch.type === 'removed') removeBarrier(ch.doc.id); else upsertBarrier(ch.doc.id, ch.doc.data()); }
     updateBlocked();
@@ -2174,10 +2370,9 @@ $('#exSeg').addEventListener('click', e => {
 $('#windrose').innerHTML = ['SZ', 'S', 'SV', 'Z', '', 'V', 'JZ', 'J', 'JV'].map(d => d ? `<button data-w="${DIRS.indexOf(d) * 45}" aria-pressed="false" title="Vítr od ${DIRNAME[d]}">${d}</button>` : '<button data-w="off" aria-pressed="false" title="Bez větru">—</button>').join('');
 $('#windrose').addEventListener('click', e => {
   const b = e.target.closest('button'); if (!b) return;
-  wind = b.dataset.w === 'off' || +b.dataset.w === wind ? null : +b.dataset.w;
-  for (const x of $('#windrose').children) x.setAttribute('aria-pressed', x.dataset.w !== 'off' && +x.dataset.w === wind);
-  if (selected) renderDetail();
-  compose();
+  wind = b.dataset.w === 'off' || (windSrc === 'manual' && +b.dataset.w === wind) ? null : +b.dataset.w;
+  windSrc = 'manual'; windSpd = null;
+  applyWind();
 });
 function parseCoord(s) {
   s = s.replace(/,/g, ' ').replace(/\s+/g, ' ').trim();
@@ -2246,7 +2441,7 @@ async function start(hot) {
     else { const v = viewPos(...HOME()); camera.position.copy(v.pos); controls.target.copy(v.target); }
     controls.update();
     $('#loader').style.display = 'none';
-    pickBoundary(); renderList(); boundaryInfo(); renderSun(); bindDriveUI();
+    pickBoundary(); renderList(); boundaryInfo(); renderSun(); bindDriveUI(); bindWindUI(); renderWind();
     requestAnimationFrame(loop);
     initDB();
     // stromy až po zobrazení
