@@ -163,7 +163,13 @@ label.chk input{width:20px;height:20px;accent-color:var(--forest2)}
  #mtitle h1{font-size:22px}
  #hud{bottom:80px;right:10px}
  #coord{display:none}
- #detail{left:0;right:0;top:auto;bottom:0;width:auto;max-height:54vh;border-radius:16px 16px 0 0;z-index:8}
+ #detail{left:0;right:0;top:auto;bottom:0;width:auto;max-height:54vh;border-radius:16px 16px 0 0;z-index:8;transition:max-height .22s ease;overscroll-behavior:contain}
+ #detail.full{max-height:calc(100% - 64px)}
+ #detail.peek{max-height:var(--peek,96px);overflow:hidden}
+ #detail header{padding:18px 56px 10px 16px;touch-action:none;cursor:grab;user-select:none;-webkit-user-select:none}
+ #detail header::before{content:'';position:absolute;left:50%;top:6px;width:42px;height:5px;margin-left:-21px;border-radius:3px;background:rgba(255,255,255,.6)}
+ #detail header h2{font-size:23px;line-height:1.1;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
+ #detail header p{font-size:15px;font-weight:600}
  body.dopen #mnav,body.fpon #mnav{display:none}
  body.dopen #hud{display:none!important}
  body.fpon #fpbar{bottom:16px}

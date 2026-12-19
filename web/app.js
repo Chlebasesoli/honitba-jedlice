@@ -9,6 +9,9 @@ import { LineMaterial } from 'three/addons/lines/LineMaterial.js';
 const $ = s => document.querySelector(s);
 const esc = s => String(s ?? '').replace(/[&<>"']/g, c => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[c]));
 const isMobile = matchMedia('(max-width:760px)').matches || matchMedia('(pointer:coarse)').matches;
+const narrowMQ = matchMedia('(max-width:760px)'), narrow = () => narrowMQ.matches;   // spodní list místo bočního panelu
+const LQ = isMobile;   // mobil: lehčí stromy, terén a textury
+const SFX = LQ ? '_m' : '';   // menší obrázky podkladu
 const store = {
   get(k, d) { try { const v = localStorage.getItem('hj:' + k); return v == null ? d : JSON.parse(v); } catch { return d; } },
   set(k, v) { try { localStorage.setItem('hj:' + k, JSON.stringify(v)); } catch { } }
@@ -83,7 +86,9 @@ async function blobToImage(blob) {
 // ---------- scéna ----------
 const canvas = $('#gl');
 const renderer = new THREE.WebGLRenderer({ canvas, antialias: !isMobile || devicePixelRatio < 2, powerPreference: 'high-performance' });
-renderer.setPixelRatio(Math.min(devicePixelRatio, isMobile ? 1.5 : 2));
+const PR_MAX = Math.min(devicePixelRatio, isMobile ? 1.5 : 2);
+let prCur = PR_MAX;
+renderer.setPixelRatio(prCur);
 const scene = new THREE.Scene();
 const camera = new THREE.PerspectiveCamera(45, 1, 2, 40000);
 const skyLight = () => matchMedia('(prefers-color-scheme: dark)').matches && document.documentElement.dataset.theme !== 'light' || document.documentElement.dataset.theme === 'dark';
@@ -105,12 +110,37 @@ controls.maxPolarAngle = 1.45;
 controls.screenSpacePanning = false;
 
 function detailOn(v) {
-  $('#detail').classList.toggle('on', v); document.body.classList.toggle('dopen', v); applyOffset();
+  const el = $('#detail'), was = el.classList.contains('on');
+  el.classList.toggle('on', v); document.body.classList.toggle('dopen', v);
+  if (v && !was) setSheet('half'); else applyOffset();
+}
+// mobil: panel jako vysouvací list – 'peek' (jen hlavička), 'half', 'full'
+let sheet = 'half';
+function setSheet(s) {
+  const el = $('#detail'); sheet = s;
+  if (narrow()) { const h = el.querySelector('header'); if (h) el.style.setProperty('--peek', h.offsetHeight + 'px'); }
+  el.classList.toggle('peek', narrow() && s === 'peek'); el.classList.toggle('full', narrow() && s === 'full');
+  applyOffset(); dirty = true; setTimeout(applyOffset, 260);   // po animaci listu
+}
+{
+  const el = $('#detail'); let sd = null;
+  el.addEventListener('pointerdown', e => {
+    if (!narrow() || !e.target.closest('header') || e.target.closest('button,input,select,a')) return;
+    sd = { y: e.clientY, t: performance.now() }; try { el.setPointerCapture(e.pointerId); } catch {}
+  });
+  el.addEventListener('pointerup', e => {
+    if (!sd) return; const dy = e.clientY - sd.y; sd = null;
+    const up = { peek: 'half', half: 'full', full: 'full' }, dn = { full: 'half', half: 'peek', peek: 'peek' };
+    if (dy < -25) setSheet(up[sheet]); else if (dy > 25) setSheet(dn[sheet]);
+    else if (Math.abs(dy) < 10) setSheet(sheet === 'peek' ? 'half' : sheet === 'full' ? 'half' : 'peek');
+  });
+  el.addEventListener('pointercancel', () => { sd = null; });
+  new ResizeObserver(() => applyOffset()).observe(el);
 }
 function applyOffset() {
   const w = canvas.clientWidth, h = canvas.clientHeight;
   const open = document.body.classList.contains('dopen') && !fp.on && w && h;
-  if (open && isMobile) camera.setViewOffset(w, h, 0, h * 0.24, w, h);
+  if (open && narrow()) { const s = Math.min($('#detail').offsetHeight, h * 0.5); camera.setViewOffset(w, h, 0, Math.round(s / 2), w, h); dirty = true; }
   else if (open && w > 820) camera.setViewOffset(w, h, Math.min(220, (w - 400) / 2), 0, w, h);   // detail vpravo – posunout obraz doleva
   else camera.clearViewOffset();
   dirty = true;
@@ -130,7 +160,7 @@ controls.addEventListener('change', () => { dirty = true; });
 // ---------- terén ----------
 let terrain, skirt, tex, texCanvas, tctx, TEX, baseImgs = {}, S;
 function buildTerrain() {
-  const s = isMobile ? 2 : 1, n = Math.floor((G - 1) / s) + 1;
+  const s = LQ ? 3 : 1, n = Math.floor((G - 1) / s) + 1;
   const pos = new Float32Array(n * n * 3), uv = new Float32Array(n * n * 2);
   for (let r = 0; r < n; r++) for (let c = 0; c < n; c++) {
     const k = r * n + c, x = c * s * STEP, y = SIZE - r * s * STEP;
@@ -318,7 +348,7 @@ function treeGeos() {
   const shade = (g, f) => { const p = g.attributes.position, a = new Float32Array(p.count * 3);
     for (let i = 0; i < p.count; i++) { const c = f(p.getX(i), p.getY(i), p.getZ(i)); a[i * 3] = c[0]; a[i * 3 + 1] = c[1]; a[i * 3 + 2] = c[2]; }
     g.setAttribute('color', new THREE.BufferAttribute(a, 3)); return g; };
-  const trunk = (top, r0, col, segY = 3) => shade(prep(new THREE.CylinderGeometry(r0 * 0.5, r0, top, 7, segY, true).translate(0, top / 2, 0)),
+  const trunk = (top, r0, col, segY = 3) => shade(prep(new THREE.CylinderGeometry(r0 * 0.5, r0, top, LQ ? 5 : 7, LQ ? Math.max(1, Math.ceil(segY / 3)) : segY, true).translate(0, top / 2, 0)),
     typeof col === 'function' ? (x, y) => col(y / top) : (x, y) => { const v = 0.75 + 0.35 * y / top; return col.map(c => c * v); });
   // smrk: patra větví s nepravidelným, svěšeným okrajem
   function spruce(yb, tiers, seg, rim) {
@@ -361,18 +391,18 @@ function treeGeos() {
     }
     return [mergeGeometries(parts), tr];
   }
-  const farCone = yb => shade(prep(new THREE.ConeGeometry(0.85, 1 - yb, 7, 1, true).translate(0, yb + (1 - yb) / 2, 0)), (x, y) => { const v = 0.55 + 0.5 * (y - yb) / (1 - yb); return [v, v, v * 0.95]; });
-  const farBlob = yb => { const cy = yb + (1 - yb) * 0.52, ry = (1 - yb) * 0.5, g = prep(new THREE.IcosahedronGeometry(1, 0)), p = g.attributes.position, n = new Float32Array(p.count * 3);
+  const farCone = yb => shade(prep(new THREE.ConeGeometry(0.85, 1 - yb, LQ ? 5 : 7, 1, true).translate(0, yb + (1 - yb) / 2, 0)), (x, y) => { const v = 0.55 + 0.5 * (y - yb) / (1 - yb); return [v, v, v * 0.95]; });
+  const farBlob = yb => { const cy = yb + (1 - yb) * 0.52, ry = (1 - yb) * 0.5, g = prep(LQ ? new THREE.OctahedronGeometry(1, 0) : new THREE.IcosahedronGeometry(1, 0)), p = g.attributes.position, n = new Float32Array(p.count * 3);
     for (let i = 0; i < p.count; i++) { const x = p.getX(i), y = p.getY(i), z = p.getZ(i); p.setXYZ(i, x * 0.95, cy + y * ry, z * 0.95); const v = new THREE.Vector3(x, y, z).normalize(); n.set([v.x, v.y, v.z], i * 3); }
     g.setAttribute('normal', new THREE.BufferAttribute(n, 3));
     return shade(g, (x, y) => { const v = 0.5 + 0.55 * (y - cy + ry) / (2 * ry); return [v, v, v * 0.93]; }); };
   // borovice: dlouhý holý kmen (nahoře oranžový), koruna z plochých nepravidelných chomáčů
   function pine(yb) {
     const tr = trunk(0.93, 0.06, t => t < 0.45 ? [0.42, 0.35, 0.3].map(c => c * (0.8 + t * 0.4)) : [0.78, 0.47, 0.27].map(c => c * (0.85 + (t - 0.45) * 0.3)), 4);
-    const parts = [], cl = [[0, 0.95, 0, 0.5, 0.07], [0.32, 0.86, 0.1, 0.55, 0.08], [-0.28, 0.8, -0.2, 0.6, 0.09], [0.05, 0.74, 0.36, 0.5, 0.08], [-0.2, 0.9, 0.3, 0.45, 0.07]];
+    const parts = [], cl = [[0, 0.95, 0, 0.5, 0.07], [0.32, 0.86, 0.1, 0.55, 0.08], [-0.28, 0.8, -0.2, 0.6, 0.09], [0.05, 0.74, 0.36, 0.5, 0.08], [-0.2, 0.9, 0.3, 0.45, 0.07]].slice(0, LQ ? 3 : 5);
     for (const [bx, by0, bz, sr, sy] of cl) {
       const by = yb + (1 - yb) * (by0 - 0.62) / 0.38;
-      const g = prep(new THREE.IcosahedronGeometry(1, 1)), p = g.attributes.position, n = new Float32Array(p.count * 3);
+      const g = prep(new THREE.IcosahedronGeometry(1, LQ ? 0 : 1)), p = g.attributes.position, n = new Float32Array(p.count * 3);
       for (let i = 0; i < p.count; i++) { const x = p.getX(i), y = p.getY(i), z = p.getZ(i), w = 0.85 + 0.3 * hsh(x + bx, y + by0, z + bz);
         p.setXYZ(i, bx + x * sr * w, by + y * sy * (1 - yb) * 4 * w, bz + z * sr * w); const v = new THREE.Vector3(x / sr, y / sy, z / sr).normalize(); n.set([v.x, v.y, v.z], i * 3); }
       g.setAttribute('normal', new THREE.BufferAttribute(n, 3));
@@ -383,20 +413,21 @@ function treeGeos() {
   // bříza: bílý kmen s tmavými pruhy, užší světlá koruna
   function birch(yb) {
     const tr = trunk(yb + (1 - yb) * 0.75, 0.05, t => { const d = (Math.sin(t * 61) > 0.72 || t < 0.08) ? 0.35 : 0.92; return [d, d, d * 0.96]; }, 14);
-    const [crown] = broadleaf(yb, 3, 1);
+    const [crown] = broadleaf(yb, LQ ? 2 : 3, LQ ? 0 : 1);
     crown.scale(0.72, 1, 0.72);
     return [crown, tr];
   }
   const farPine = yb => { const g = farBlob(yb); g.scale(0.9, 0.55, 0.9); g.translate(0, (1 - yb) * 0.3 + yb * 0.45, 0); return g; };
   const farBirch = yb => { const g = farBlob(yb); g.scale(0.72, 1, 0.72); return g; };
   // pořadí: druh (smrk, listnáč, borovice, bříza) + 4 × vzrostlý; [koruna zblízka, koruna zdálky, kmen]
+  const ST = LQ ? 5 : 8, SS = LQ ? 6 : 9, BD = LQ ? 0 : 1, BB = LQ ? 3 : 4;
   return [
-    [...spruce(0.06, 8, 9), farCone(0.1)],
-    [...broadleaf(0.28, 4, 1), farBlob(0.28)],
+    [...spruce(0.06, ST, SS), farCone(0.1)],
+    [...broadleaf(0.28, BB, BD), farBlob(0.28)],
     [...pine(0.5), farPine(0.5)],
     [...birch(0.3), farBirch(0.3)],
-    [...spruce(0.32, 8, 9), farCone(0.34)],
-    [...broadleaf(0.42, 5, 1), farBlob(0.42)],
+    [...spruce(0.32, ST, SS), farCone(0.34)],
+    [...broadleaf(0.42, BB + 1, BD), farBlob(0.42)],
     [...pine(0.62), farPine(0.62)],
     [...birch(0.42), farBirch(0.42)],
   ].map(([near, trunk, far]) => [near, far, trunk]);
@@ -432,6 +463,8 @@ function buildTrees(buf) {
     let b = buckets.get(k); if (!b) buckets.set(k, b = []); b.push(i);
   }
   for (const [k, ids] of buckets) {
+    // náhodné pořadí: zdálky se kreslí jen prvních N stromů (proředění), bez pruhů
+    for (let i = ids.length - 1, sd = k * 7 + 3; i > 0; i--) { sd = (sd * 16807) % 2147483647; const j = sd % (i + 1); const t = ids[i]; ids[i] = ids[j]; ids[j] = t; }
     const variant = k & 7, sp = variant & 3, type = sp === 0 || sp === 2 ? 0 : 1, cell = k >> 3;
     const near = new THREE.InstancedMesh(geos[variant][0], mat, ids.length);
     const far = new THREE.InstancedMesh(geos[variant][1], mat, ids.length);
@@ -495,11 +528,19 @@ function placeTrees(only) {
 function updateTreeLOD() {
   if (!treeGroup) return;
   treeGroup.visible = L.stromy;
-  const nearD = fp.on || drv.on ? (isMobile ? 1500 : 2500) : (isMobile ? 700 : 950);
+  const nearD = fp.on || drv.on ? (LQ ? 350 : 2500) : (LQ ? 220 : 950);
+  // zdálky proředit: stromy splývají a les je vidět i na podkladu
+  const full = LQ ? 450 : 2600, thin = LQ ? 0.07 : 0.35, span = LQ ? 1800 : 7000;
+  const cp = camera.position, H = CH / 2;
   for (const ch of treeChunks) {
-    const d = camera.position.distanceTo(ch.center) - CH * 0.7;
+    // vzdálenost k obdélníku chunku (ne ke středu) – jinak je „blízko“ i půlka lesa
+    const c = ch.center, dx = Math.max(0, Math.abs(cp.x - c.x) - H), dz = Math.max(0, Math.abs(cp.z - c.z) - H);
+    const d = Math.hypot(dx, dz, cp.y - c.y);
     const isNear = d < nearD;
     ch.near.visible = ch.trunk.visible = isNear; ch.far.visible = !isNear;
+    const f = d <= full ? 1 : Math.max(thin, 1 - (1 - thin) * (d - full) / span);
+    ch.near.count = ch.trunk.count = ch.ids.length;
+    ch.far.count = Math.ceil(ch.ids.length * f);
   }
 }
 
@@ -1184,7 +1225,8 @@ function calcRoute(fly = true) {
   if (route.res.legs && fly) {
     let x0 = Infinity, x1 = -Infinity, y0 = Infinity, y1 = -Infinity;
     for (const L of route.res.legs) for (const [x, y] of L.pts) { x0 = Math.min(x0, x); x1 = Math.max(x1, x); y0 = Math.min(y0, y); y1 = Math.max(y1, y); }
-    if (!drv.on) flyTo((x0 + x1) / 2, (y0 + y1) / 2, Math.max(700, Math.hypot(x1 - x0, y1 - y0) * (isMobile ? 1.6 : 1.9)), 0.7);
+    if (narrow()) setSheet('peek');   // ať je trasa vidět, souhrn zůstane v hlavičce
+    if (!drv.on) flyTo((x0 + x1) / 2, (y0 + y1) / 2, Math.max(700, Math.hypot(x1 - x0, y1 - y0) * (isMobile ? 1.5 : 1.9)), narrow() ? 0.45 : 0.7);
   }
 }
 function windHtml() {
@@ -1219,16 +1261,23 @@ function renderRoute() {
      ${park ? `<p class="note">Auto nech u modrého <b>P</b>, dál pěšky (žlutá čárkovaná).</p>` : ''}
      <div class="acts" style="margin-top:8px"><button class="btn acc" id="rPlay">▶ Projet ve 3D</button><button class="btn" id="rDrive">${r.legs[0].mode === 'car' ? 'Řídit sám' : 'Jít sám'}</button></div>`;
   }
-  el.innerHTML = `<header style="background:#24533d"><h2></h2><p>Trasa autem nebo pěšky</p><button class="x" aria-label="Zavřít">×</button></header>
+  let sum = 'Trasa autem nebo pěšky';
+  if (r?.err) sum = 'Trasu nelze najít';
+  else if (r?.legs) {
+    const tot = r.legs.reduce((a, L) => a + L.t, 0) + (r.legs.length > 1 ? 45 : 0), rp = route.rep;
+    sum = r.legs.map(L => (L.mode === 'car' ? '🚗 ' : '🚶 ') + fmtKm(L.len)).join(' + ') + ' · ' + fmtMin(tot)
+      + (route.wind && wind != null && rp ? (rp.standBad ? ' · ⛔ vítr' : rp.bad > 60 ? ' · ⚠ vítr' : ' · vítr ✓') : '');
+  }
+  el.innerHTML = `<header style="background:#24533d"><h2></h2><p></p><button class="x" aria-label="Zavřít">×</button></header>
   <div class="body">
    <div class="seg" id="rMode"><button data-m="car" aria-pressed="${route.mode === 'car'}">🚗 Autem + pěšky</button><button data-m="walk" aria-pressed="${route.mode === 'walk'}">🚶 Jen pěšky</button></div>
+   <div style="margin-top:10px">${body}</div>
    <label class="f">Odkud<select id="rFrom"><option value="silnice" ${route.from === 'silnice' ? 'selected' : ''}>Od nejbližší silnice (nejrychleji)</option><option value="mapa" ${route.from?.kind === 'mapa' ? 'selected' : ''}>${route.from?.kind === 'mapa' ? 'Z vybraného místa na mapě' : 'Vybrat místo na mapě…'}</option>${opts ? `<optgroup label="Od zařízení">${opts}</optgroup>` : ''}</select></label>
    <div class="row" style="margin-top:8px;gap:14px"><label class="chk"><input type="checkbox" id="rWind" ${route.wind ? 'checked' : ''}> Tichý příchod po větru</label><label class="chk"><input type="checkbox" id="rOff" ${route.off ? 'checked' : ''}> Pěšky i mimo cesty</label></div>
    ${route.wind ? `<label class="f">Kdy půjdeš? (vítr)<select id="rTime" ${windFc ? '' : 'disabled'}>${windTimeOpts()}</select></label>` : ''}
-   <div style="margin-top:10px">${body}</div>
    <p class="note" style="margin-top:10px">${route.wind ? 'Tichý příchod: auto zůstane aspoň 200 m od místa a pěší trasa se vyhne místům, odkud by vítr nesl pach do prostoru před kazatelnou, i průchodu jejím výhledem. ' : ''}Časy jsou orientační. Autem jen po silnicích a lesních cestách, průseky pěšky. Závory a rozbité úseky zakresli v Nástrojích → Jízda a chůze, trasy se jim pak vyhnou.</p>
   </div>`;
-  el.querySelector('h2').textContent = 'Cesta k: ' + (t.name || 'cíl');
+  el.querySelector('h2').textContent = 'Cesta k: ' + (t.name || 'cíl'); el.querySelector('header p').textContent = sum;
   detailOn(true);
   el.querySelector('.x').onclick = closeRoute;
   for (const b of el.querySelectorAll('#rMode button')) b.onclick = () => { route.mode = b.dataset.m; store.set('rMode', route.mode); calcRoute(); };
@@ -1883,7 +1932,7 @@ addEventListener('claude:export', e => e.detail?.setRows?.('#list', visibleDevic
 let editing = null, logUnsub = null, logs = [];
 function select(id, fly) {
   if (route) { route = null; drawRoute(); }
-  selected = id; editing = null;
+  selected = id; editing = null; if (sheet === 'peek') setSheet('half');
   const d = devices.get(id); if (!d) return;
   if (viewshed && viewshed.id !== id) viewshed = null;
   if (fly) flyTo(d.loc.x, d.loc.y, 260, 1.05);
@@ -2284,7 +2333,7 @@ function onMapClick(cx, cy) {
 }
 
 // ---------- ukazatel a klikání ----------
-let down = null;
+let down = null, lastTap = null;
 canvas.addEventListener('pointerdown', e => {
   down = { x: e.clientX, y: e.clientY, t: performance.now() };
   if (fp.on) { canvas.setPointerCapture(e.pointerId); fp.drag = { x: e.clientX, y: e.clientY }; }
@@ -2304,7 +2353,14 @@ canvas.addEventListener('pointermove', e => {
 });
 canvas.addEventListener('pointerup', e => {
   fp.drag = null; drv.drag = null;
-  if (down && Math.hypot(e.clientX - down.x, e.clientY - down.y) < 6 && performance.now() - down.t < 600) onMapClick(e.clientX, e.clientY);
+  const now = performance.now();
+  if (down && Math.hypot(e.clientX - down.x, e.clientY - down.y) < (e.pointerType === 'touch' ? 12 : 6) && now - down.t < 600) {
+    // dvojí klepnutí = přiblížit na místo
+    if (lastTap && now - lastTap.t < 320 && Math.hypot(e.clientX - lastTap.x, e.clientY - lastTap.y) < 40 && !mode && !editing && !fp.on && !drv.on) {
+      lastTap = null; const g = pickGround(e.clientX, e.clientY);
+      if (g) flyTo(g.x, g.y, Math.max(60, camera.position.distanceTo(controls.target) * 0.45), is2D ? 0.0001 : controls.getPolarAngle());
+    } else { lastTap = { t: now, x: e.clientX, y: e.clientY }; onMapClick(e.clientX, e.clientY); }
+  }
   down = null;
 });
 canvas.addEventListener('wheel', e => { if (fp.on) { e.preventDefault(); fp.fov = Math.max(8, Math.min(75, fp.fov * (e.deltaY > 0 ? 1.1 : 0.9))); applyFP(); } }, { passive: false });
@@ -2350,7 +2406,7 @@ $('#baseSeg').addEventListener('click', async e => {
   base = b.dataset.b; store.set('base', base); setBaseBtns();
   if (!baseImgs[base]) {
     b.textContent = 'Načítám…';
-    try { baseImgs[base] = await blobToImage(await fetchBytes('data/' + base + '.jpg', '', 1)); } catch { base = 'map'; }
+    try { baseImgs[base] = await blobToImage(await fetchBytes('data/' + base + SFX + '.jpg', '', 1)); } catch { base = 'map'; }
     b.textContent = 'Letecký snímek'; setBaseBtns();
   }
   compose();
@@ -2429,10 +2485,10 @@ async function start(hot) {
     VEC = await (await fetchBytes('data/vectors.json', 'Načítám cesty a názvy…', 9)).text().then(JSON.parse);
     buildNet();
     pickBoundary();
-    baseImgs.map = await blobToImage(await fetchBytes('data/map.jpg', 'Načítám mapu…', 9));
-    if (base === 'orto') { try { baseImgs.orto = await blobToImage(await fetchBytes('data/orto.jpg', 'Načítám letecký snímek…', 14)); } catch { base = 'map'; } }
+    baseImgs.map = await blobToImage(await fetchBytes('data/map' + SFX + '.jpg', 'Načítám mapu…', LQ ? 3 : 9));
+    if (base === 'orto') { try { baseImgs.orto = await blobToImage(await fetchBytes('data/orto' + SFX + '.jpg', 'Načítám letecký snímek…', LQ ? 4 : 14)); } catch { base = 'map'; } }
     setBaseBtns(); setExBtns();
-    TEX = Math.min(4096, renderer.capabilities.maxTextureSize); S = TEX / SIZE;
+    TEX = Math.min(LQ ? 2048 : 4096, renderer.capabilities.maxTextureSize); S = TEX / SIZE;
     texCanvas = document.createElement('canvas'); texCanvas.width = texCanvas.height = TEX; tctx = texCanvas.getContext('2d');
     tex = new THREE.CanvasTexture(texCanvas); tex.colorSpace = THREE.SRGBColorSpace; tex.anisotropy = renderer.capabilities.getMaxAnisotropy();
     buildTerrain(); buildBuildings(); buildNames();
@@ -2459,6 +2515,18 @@ async function start(hot) {
 }
 let lastCam = '';
 let lastT = 0;
+// rozlišení podle výkonu: když se snímky vlečou, ubrat pixely (a při rezervě zase přidat)
+let lastRender = 0, frameT = [];
+function adaptRes(now) {
+  if (lastRender) frameT.push(now - lastRender);
+  lastRender = now;
+  if (frameT.length < 24) return;
+  frameT.sort((a, b) => a - b); const med = frameT[12]; frameT = [];
+  let pr = prCur;
+  if (med > 38 && prCur > 0.6) pr = Math.max(0.6, prCur - 0.25);
+  else if (med < 20 && prCur < PR_MAX) pr = Math.min(PR_MAX, prCur + 0.25);
+  if (pr !== prCur) { prCur = pr; renderer.setPixelRatio(pr); resize(); }
+}
 function loop(now) {
   requestAnimationFrame(loop);
   const dt = Math.min(0.1, Math.max(0.001, (now - (lastT || now)) / 1000)); lastT = now;
@@ -2467,8 +2535,9 @@ function loop(now) {
   else if (!fp.on) { controls.update(); keepAboveGround(); }
   const key = camera.position.toArray().map(v => v.toFixed(2)).join() + camera.rotation.toArray().slice(0, 3).map(v => (+v).toFixed(4)).join() + camera.fov;
   if (key !== lastCam) { lastCam = key; dirty = true; }
-  if (!dirty) return;
+  if (!dirty) { lastRender = 0; return; }
   dirty = false;
+  adaptRes(now);
   updateTreeLOD();
   { const c = renderer.domElement; for (const m of lineMats) m.resolution.set(c.clientWidth, c.clientHeight); for (const m of routeMats) m.resolution.set(c.clientWidth, c.clientHeight); }
   renderer.render(scene, camera);

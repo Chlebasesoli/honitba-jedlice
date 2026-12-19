@@ -322,7 +322,8 @@ mapimg = lca * shade[..., None]
 # mimo ČR – vybledlé
 vt = valid_t[..., None]
 mapimg = mapimg * vt + (np.array([226, 226, 218], np.float32) * (0.75 + 0.25 * shade[..., None])) * (1 - vt)
-Image.fromarray(np.clip(mapimg, 0, 255).astype(np.uint8)).save(f'{OUT}/map.jpg', quality=86, optimize=True, progressive=True)
+_im = Image.fromarray(np.clip(mapimg, 0, 255).astype(np.uint8)); _im.save(f'{OUT}/map.jpg', quality=86, optimize=True, progressive=True)
+_im.resize((2048, 2048), Image.LANCZOS).save(f'{OUT}/map_m.jpg', quality=84, optimize=True, progressive=True)   # mobil
 
 # ---------- textura „ortofoto“ ----------
 print('textura ortofota…')
@@ -330,7 +331,8 @@ ot = np.asarray(orto.resize((TEX, TEX), Image.LANCZOS)).astype(np.float32)
 soft = np.clip(0.8 + (hs_t - flat) * 0.7, 0.55, 1.15)[..., None]
 ot = ot * soft
 ot = ot * vt + (np.array([226, 226, 218], np.float32) * (0.75 + 0.25 * shade[..., None])) * (1 - vt)
-Image.fromarray(np.clip(ot, 0, 255).astype(np.uint8)).save(f'{OUT}/orto.jpg', quality=84, optimize=True, progressive=True)
+_im = Image.fromarray(np.clip(ot, 0, 255).astype(np.uint8)); _im.save(f'{OUT}/orto.jpg', quality=84, optimize=True, progressive=True)
+_im.resize((2048, 2048), Image.LANCZOS).save(f'{OUT}/orto_m.jpg', quality=82, optimize=True, progressive=True)   # mobil
 
 meta = {
     'crs': 'EPSG:5514', 'x0': X0, 'y0': Y0, 'size': SIZE,
