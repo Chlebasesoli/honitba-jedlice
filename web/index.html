@@ -204,8 +204,8 @@ label.chk input{width:20px;height:20px;accent-color:var(--forest2)}
   --bg:light-dark(#f2f2f7,#000);--panel:light-dark(#fff,#1c1c1e);--panel2:light-dark(#f2f2f7,#2c2c2e);
   --ink:light-dark(#1c1c1e,#f2f2f7);--mut:light-dark(#6e6e73,#98989f);--line:light-dark(rgba(60,60,67,.16),rgba(84,84,88,.6));
   --fill:light-dark(rgba(118,118,128,.12),rgba(118,118,128,.24));--tint:light-dark(#2e7d4f,#4cc27c);
-  --glass:light-dark(rgba(255,255,255,.78),rgba(30,30,32,.72));--gline:light-dark(rgba(0,0,0,.08),rgba(255,255,255,.1));
-  --sat:max(env(safe-area-inset-top,0px),var(--satfix,0px));--sab:env(safe-area-inset-bottom,0px);--tabh:calc(58px + var(--sab))}
+  --glass:light-dark(rgba(246,246,249,.9),rgba(28,28,30,.88));--gline:light-dark(rgba(0,0,0,.08),rgba(255,255,255,.1));
+  --sat:max(env(safe-area-inset-top,0px),var(--satfix,0px));--sab:max(0px,calc(env(safe-area-inset-bottom,0px) - var(--fixb,0px)));--strip:light-dark(#f2f2f5,#1c1c1e);--tabh:calc(58px + var(--sab))}
  *{font-family:var(--sys)!important;-webkit-tap-highlight-color:transparent}
  body{font-size:16px;letter-spacing:-.01em}
  h1,h2,h3{letter-spacing:-.02em}
@@ -215,7 +215,10 @@ label.chk input{width:20px;height:20px;accent-color:var(--forest2)}
  #coord{display:none}
 
  /* --- spodní lišta (tab bar) --- */
- #mnav{display:flex;position:fixed;left:0;right:0;bottom:calc(-1 * var(--fixb,0px));height:var(--tabh);padding:6px 4px var(--sab);z-index:9;background:var(--glass);-webkit-backdrop-filter:saturate(180%) blur(20px);backdrop-filter:saturate(180%) blur(20px);border-top:.5px solid var(--gline)}
+ #mnav{display:flex;position:fixed;left:0;right:0;bottom:0;height:var(--tabh);padding:6px 4px var(--sab);z-index:9;background:var(--glass);-webkit-backdrop-filter:saturate(180%) blur(20px);backdrop-filter:saturate(180%) blur(20px);border-top:.5px solid var(--gline)}
+ #mnav::after{content:'';position:absolute;left:0;right:0;top:100%;height:var(--fixb,0px);background:var(--strip)}
+ html{background:var(--strip)}
+ html:has(body.drvon),html:has(body.fpon){background:#1d2a20}
  #mnav button{flex:1;border:0;background:none;color:var(--mut);display:flex;flex-direction:column;align-items:center;justify-content:flex-start;gap:3px;padding:2px 0 0;font-size:10.5px;font-weight:600;letter-spacing:0;transition:color .15s}
  #mnav button svg{width:25px;height:28px}
  #mnav button[aria-current=true]{color:var(--tint)}
@@ -243,8 +246,7 @@ label.chk input{width:20px;height:20px;accent-color:var(--forest2)}
  #fpbar{bottom:calc(var(--sab) + 16px)}
 
  /* --- vysouvací listy --- */
- #app,#stage{bottom:calc(-1 * var(--fixb,0px))}
- #side{position:fixed;left:0;right:0;bottom:calc(var(--tabh) - var(--fixb,0px));max-height:calc(100% - var(--tabh) - var(--sat) - 70px);background:var(--bg);border:0;border-radius:14px 14px 0 0;box-shadow:0 -4px 30px rgba(0,0,0,.18);transform:translateY(calc(100% + var(--tabh) + 20px));transition:transform .34s cubic-bezier(.2,.9,.25,1);z-index:8}
+ #side{position:fixed;left:0;right:0;bottom:var(--tabh);max-height:calc(100% - var(--tabh) - var(--sat) - 70px);background:var(--bg);border:0;border-radius:14px 14px 0 0;box-shadow:0 -4px 30px rgba(0,0,0,.18);transform:translateY(calc(100% + var(--tabh) + 20px));transition:transform .34s cubic-bezier(.2,.9,.25,1);z-index:8}
  #side.open{transform:none}
  #side.drag{transition:none}
  #shead{display:flex;align-items:center;justify-content:space-between;padding:16px 16px 8px;touch-action:none;user-select:none;-webkit-user-select:none;position:relative;flex:none}

@@ -1,6 +1,6 @@
 // Offline režim: mapa, terén a stromy se uloží do telefonu, takže se načtou i v lese bez signálu.
 // Kód aplikace se bere nejdřív ze sítě (rychlé aktualizace), data mapy a knihovny z paměti.
-const VER = 'jedlice-5';
+const VER = 'jedlice-6';
 const CORE = ['./', 'index.html', 'app.js', 'lexikon.js', 'config.js', 'standalone.js', 'manifest.webmanifest', 'icon-180.png', 'icon-192.png', 'icon-512.png'];
 const DATA = ['data/meta.json', 'data/terrain.png', 'data/vectors.json', 'data/trees.png', 'data/map_m.jpg', 'data/orto_m.jpg', 'data/map.jpg', 'data/orto.jpg'];
 const LIVE = /firestore\.googleapis|identitytoolkit|securetoken|api\.met\.no|googleapis\.com\/(identity|v1)/;
