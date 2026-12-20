@@ -8,6 +8,10 @@ Na iPhonu ji otevři v Safari a dej Sdílet → Přidat na plochu. Pak se spouš
 
 Sdílená data (zařízení, deník, závory, hranice, fotky) jsou ve Firebase (Firestore, projekt `honitba-jedlice`), pravidla přístupu jsou v `firestore.rules`. Počasí a vítr bere aplikace přímo z MET Norway (yr.no). Stejná stránka běží i jako Claude artefakt, tam používá databázi Claude.
 
+## iHonitba v Claudovi
+
+Složka `mcp-ihonitba/` je konektor, přes který Claude (web i mobilní aplikace) čte a zapisuje do aplikace iHonitba: úlovky, akce, rezervace zařízení, brigády a další. Zprovoznění je popsané v [mcp-ihonitba/README.md](mcp-ihonitba/README.md).
+
 ## Struktura
 
 - `web/` – hotová aplikace (`index.html`, `app.js`, `lexikon.js`, Three.js z CDN) a připravená data v `web/data/`
@@ -16,6 +20,7 @@ Sdílená data (zařízení, deník, závory, hranice, fotky) jsou ve Firebase (
 - `.github/workflows/pages.yml` – každá změna ve `web/` se sama nasadí na GitHub Pages
 - `firestore.rules` – kdo smí data číst a upravovat
 - `tools/` – skripty, které data stáhnou a sestaví
+- `mcp-ihonitba/` – konektor iHonitby pro Clauda (Cloudflare Worker), nasazuje ho `.github/workflows/mcp-ihonitba.yml`
 
 ## Jak sestavit data znovu
 

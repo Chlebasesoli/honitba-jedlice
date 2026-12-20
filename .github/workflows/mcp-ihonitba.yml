@@ -1,0 +1,47 @@
+name: Nasadit konektor iHonitba pro Clauda
+on:
+  push:
+    branches: [main]
+    paths: ['mcp-ihonitba/**', '.github/workflows/mcp-ihonitba.yml']
+  workflow_dispatch:
+permissions:
+  contents: read
+concurrency:
+  group: mcp-ihonitba
+  cancel-in-progress: false
+jobs:
+  deploy:
+    runs-on: ubuntu-latest
+    defaults:
+      run:
+        working-directory: mcp-ihonitba
+    env:
+      CLOUDFLARE_API_TOKEN: ${{ secrets.CLOUDFLARE_API_TOKEN }}
+      CLOUDFLARE_ACCOUNT_ID: ${{ secrets.CLOUDFLARE_ACCOUNT_ID }}
+      WRANGLER_SEND_METRICS: 'false'
+    steps:
+      - uses: actions/checkout@v4
+      - name: Kontrola tajných klíčů
+        run: |
+          if [ -z "$CLOUDFLARE_API_TOKEN" ] || [ -z "$CLOUDFLARE_ACCOUNT_ID" ]; then
+            echo "::error::Chybí secrets CLOUDFLARE_API_TOKEN a CLOUDFLARE_ACCOUNT_ID (viz mcp-ihonitba/README.md)."
+            exit 1
+          fi
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 22
+          cache: npm
+          cache-dependency-path: mcp-ihonitba/package-lock.json
+      - run: npm ci
+      - name: Úložiště KV pro přihlášení (založí se jen poprvé)
+        run: |
+          TITLE="ihonitba-mcp-OAUTH_KV"
+          ID=$(npx wrangler kv namespace list | node scripts/kv-id.mjs "$TITLE")
+          if [ -z "$ID" ]; then
+            npx wrangler kv namespace create OAUTH_KV
+            ID=$(npx wrangler kv namespace list | node scripts/kv-id.mjs "$TITLE")
+          fi
+          test -n "$ID"
+          sed -i "s/00000000000000000000000000000000/$ID/" wrangler.jsonc
+      - name: Nasazení
+        run: npx wrangler deploy

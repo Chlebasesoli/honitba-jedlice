@@ -1,0 +1,20 @@
+{
+  "$schema": "node_modules/wrangler/config-schema.json",
+  "name": "ihonitba-mcp",
+  "main": "src/index.js",
+  "compatibility_date": "2026-12-01",
+  "compatibility_flags": ["nodejs_compat", "global_fetch_strictly_public"],
+  "workers_dev": true,
+  "observability": { "enabled": true },
+  "kv_namespaces": [
+    // Id doplní GitHub Actions při nasazení (viz .github/workflows/mcp-ihonitba.yml).
+    { "binding": "OAUTH_KV", "id": "00000000000000000000000000000000" }
+  ],
+  "vars": {
+    "IHONITBA_API": "https://api.ihonitba.cz",
+    // Čárkami oddělené e-maily, které se smí připojit. Prázdné = kdokoli s účtem v iHonitbě (vidí jen svá data).
+    "ALLOWED_EMAILS": "",
+    // Výchozí honitba (název nebo id), když má účet víc honiteb.
+    "DEFAULT_HONITBA": ""
+  }
+}
