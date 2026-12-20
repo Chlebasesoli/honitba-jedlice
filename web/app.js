@@ -2276,7 +2276,7 @@ function accountUI() {
   el.innerHTML = (SAc ? `<div class="kv"><span>Účet</span><b>${esc(SAc.email)}</b><span>Oprávnění</span><b>${ROLE[SAc.role] || SAc.role}</b></div>
     <div class="row" style="margin-top:8px"><button class="btn small" id="aOut">Odhlásit</button></div>` : '')
     + `<div class="row" style="margin-top:8px"><button class="btn small" id="aExp">Stáhnout zálohu dat</button>${admin ? '<label class="btn small" style="display:inline-flex;align-items:center">Nahrát zálohu<input type="file" id="aImp" accept=".json,application/json" hidden></label>' : ''}</div>`
-    + (admin ? `<div class="sec">Členové</div><div id="mList" class="note">Načítám…</div>
+    + (admin ? `<div id="rqBox"></div><div class="sec">Členové</div><div id="mList" class="note">Načítám…</div>
       <div class="row" style="margin-top:8px"><input type="text" id="mMail" style="flex:1 1 100%" placeholder="e-mail nového člena" inputmode="email" autocapitalize="off"><select id="mRole" style="flex:1;width:auto"><option value="edit">upravuje</option><option value="read">jen prohlíží</option><option value="admin">správce</option></select><button class="btn" id="mAddM">Přidat</button></div>
       <p class="note">Člen si v aplikaci založí účet se stejným e-mailem a hned uvidí mapu.</p>` : '');
   el.querySelector('#aOut')?.addEventListener('click', () => SAc.signOut());
@@ -2286,9 +2286,15 @@ function accountUI() {
     try { const n = await backupImport(f); modal(`<p>Nahráno ${n} zařízení i s deníkem, závorami a hranicí.</p><button class="btn" data-close>OK</button>`); } catch (err) { alertMsg(err); }
   });
   if (!admin) return;
+  SA.members.requests().then(rq => { if (rq.length) modal(`<p><b>${rq.length === 1 ? 'Jeden člověk čeká' : rq.length + ' lidé čekají'} na schválení přístupu k mapě.</b></p><div class="row"><button class="btn acc" id="rqGo">Zobrazit</button><button class="btn" data-close>Později</button></div>`, m => m.querySelector('#rqGo').onclick = () => { closeModal(); showPane('p-nas'); $('#side').classList.add('open'); navState(); setTimeout(() => $('#rqBox').scrollIntoView({ block: 'start' }), 350); }); }).catch(() => { });
   const draw = async () => {
+    const rq = await SA.members.requests().catch(() => []);
+    $('#rqBox').innerHTML = rq.length ? `<div class="sec">Čekají na schválení (${rq.length})</div><ul style="list-style:none;margin:0;padding:0">${rq.map(r => `<li class="lay" style="grid-template-columns:1fr auto auto"><span><b>${esc(r.name || '')}</b><br><small class="note">${esc(r.email)}</small></span><button class="btn small" data-ok="${esc(r.email)}">Schválit</button><button class="btn small danger" data-no="${esc(r.email)}">Zamítnout</button></li>`).join('')}</ul><p class="note">Schválený člen může upravovat. Oprávnění změníš níž v seznamu členů.</p>` : '';
+    for (const b of $('#rqBox').querySelectorAll('[data-ok]')) b.onclick = async () => { await SA.members.approve(b.dataset.ok, 'edit').catch(alertMsg); draw(); };
+    for (const b of $('#rqBox').querySelectorAll('[data-no]')) b.onclick = async () => { await SA.members.reject(b.dataset.no).catch(alertMsg); draw(); };
     const ms = await SA.members.list().catch(() => []);
-    $('#mList').innerHTML = `<ul id="mUl" style="list-style:none;margin:0;padding:0">${ms.map(m => `<li class="lay"><span>${esc(m.email)}<br><small class="note">${ROLE[m.role] || m.role}</small></span>${m.email === SAc.email ? '' : `<button class="btn small danger" data-rm="${esc(m.email)}">Odebrat</button>`}</li>`).join('')}</ul>`;
+    $('#mList').innerHTML = `<ul id="mUl" style="list-style:none;margin:0;padding:0">${ms.map(m => `<li class="lay" style="grid-template-columns:1fr auto auto"><span style="overflow-wrap:anywhere;font-size:15px">${esc(m.email)}</span>${m.email === SAc.email ? `<small class="note">${ROLE[m.role]}</small><span></span>` : `<select data-role="${esc(m.email)}" style="width:auto;min-height:36px;font-size:14px">${Object.entries(ROLE).map(([k, n]) => `<option value="${k}" ${k === m.role ? 'selected' : ''}>${n}</option>`).join('')}</select><button class="btn small danger" data-rm="${esc(m.email)}">Odebrat</button>`}</li>`).join('')}</ul>`;
+    for (const sl of $('#mList').querySelectorAll('[data-role]')) sl.onchange = async () => { await SA.members.set(sl.dataset.role, sl.value).catch(alertMsg); draw(); };
     for (const b of $('#mList').querySelectorAll('[data-rm]')) b.onclick = async () => { await SA.members.remove(b.dataset.rm).catch(alertMsg); draw(); };
   };
   el.querySelector('#mAddM').onclick = async () => {

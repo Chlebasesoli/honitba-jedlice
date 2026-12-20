@@ -57,6 +57,9 @@ export const members = {
   list: () => fs.collection('clenove').get().then(s => s.docs.map(d => ({ email: d.id, ...d.data() }))),
   set: (email, r) => fs.doc('clenove/' + email.trim().toLowerCase()).set({ role: r, pridal: me.email, t: Date.now() }),
   remove: email => fs.doc('clenove/' + email).delete(),
+  requests: () => fs.collection('zadosti').get().then(s => s.docs.map(d => ({ email: d.id, ...d.data() })).sort((a, b) => b.t - a.t)),
+  approve: async (email, r) => { await members.set(email, r); await fs.doc('zadosti/' + email).delete(); },
+  reject: email => fs.doc('zadosti/' + email).delete(),
 };
 
 // ---------- přihlášení ----------
@@ -105,8 +108,10 @@ async function gate(u) {
       document.getElementById('login')?.remove();
       return r;
     }
+    const em = (u.email || '').toLowerCase();
+    await fs.doc('zadosti/' + em).set({ name: u.displayName || em.split('@')[0], uid: u.uid, t: Date.now() }).catch(() => { });
     await new Promise(ok => {
-      const el = screen(`<p class="lsub">Účet <b>${esc(u.email)}</b> zatím nemá přístup.</p><p class="lsub">Pošli správci mapy svůj e-mail, ať tě přidá mezi členy. Pak ťukni na „Zkusit znovu“.</p>
+      const el = screen(`<p class="lsub">Účet <b>${esc(u.email)}</b> čeká na schválení.</p><p class="lsub">Správce mapy dostal tvoji žádost. Až ji schválí, ťukni na „Zkusit znovu“.</p>
         <button class="btn acc big" id="lRetry">Zkusit znovu</button><div class="lrow"><button class="lnk" id="lOut">Odhlásit</button></div>`);
       el.querySelector('#lRetry').onclick = ok;
       el.querySelector('#lOut').onclick = () => auth.signOut().then(() => location.reload());
