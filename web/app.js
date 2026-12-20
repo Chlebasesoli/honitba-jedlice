@@ -2278,7 +2278,8 @@ function accountUI() {
     + `<div class="row" style="margin-top:8px"><button class="btn small" id="aExp">Stáhnout zálohu dat</button>${admin ? '<label class="btn small" style="display:inline-flex;align-items:center">Nahrát zálohu<input type="file" id="aImp" accept=".json,application/json" hidden></label>' : ''}</div>`
     + (admin ? `<div id="rqBox"></div><div class="sec">Členové</div><div id="mList" class="note">Načítám…</div>
       <div class="row" style="margin-top:8px"><input type="text" id="mMail" style="flex:1 1 100%" placeholder="e-mail nového člena" inputmode="email" autocapitalize="off"><select id="mRole" style="flex:1;width:auto"><option value="edit">upravuje</option><option value="read">jen prohlíží</option><option value="admin">správce</option></select><button class="btn" id="mAddM">Přidat</button></div>
-      <p class="note">Člen si v aplikaci založí účet se stejným e-mailem a hned uvidí mapu.</p>` : '');
+      <p class="note">Člen si v aplikaci založí účet se stejným e-mailem a hned uvidí mapu.</p>` : '')
+    + `<p class="note" style="opacity:.6;margin-top:10px">Displej: ${esc(JSON.stringify(window.__disp || {}))}</p>`;
   el.querySelector('#aOut')?.addEventListener('click', () => SAc.signOut());
   el.querySelector('#aExp').onclick = async e => { const b = e.target; b.disabled = true; b.textContent = 'Připravuji…'; try { await backupExport(); } catch (err) { alertMsg(err); } b.disabled = false; b.textContent = 'Stáhnout zálohu dat'; };
   el.querySelector('#aImp')?.addEventListener('change', async e => {

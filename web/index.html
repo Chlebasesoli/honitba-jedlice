@@ -205,7 +205,7 @@ label.chk input{width:20px;height:20px;accent-color:var(--forest2)}
   --ink:light-dark(#1c1c1e,#f2f2f7);--mut:light-dark(#6e6e73,#98989f);--line:light-dark(rgba(60,60,67,.16),rgba(84,84,88,.6));
   --fill:light-dark(rgba(118,118,128,.12),rgba(118,118,128,.24));--tint:light-dark(#2e7d4f,#4cc27c);
   --glass:light-dark(rgba(255,255,255,.78),rgba(30,30,32,.72));--gline:light-dark(rgba(0,0,0,.08),rgba(255,255,255,.1));
-  --sat:env(safe-area-inset-top,0px);--sab:env(safe-area-inset-bottom,0px);--tabh:calc(58px + var(--sab))}
+  --sat:max(env(safe-area-inset-top,0px),var(--satfix,0px));--sab:env(safe-area-inset-bottom,0px);--tabh:calc(58px + var(--sab))}
  *{font-family:var(--sys)!important;-webkit-tap-highlight-color:transparent}
  body{font-size:16px;letter-spacing:-.01em}
  h1,h2,h3{letter-spacing:-.02em}
@@ -322,12 +322,12 @@ label.chk input{width:20px;height:20px;accent-color:var(--forest2)}
  body.dopen #hud,body.dopen #windChip{display:none!important}
  body.sopen #hud,body.sopen #windChip{display:none!important}
  body.fpon #fpbar{bottom:calc(var(--sab) + 16px)}
- #drvbar{top:calc(var(--sat) + 8px);max-width:calc(100% - 16px);padding:8px;gap:6px;border-radius:18px;background:rgba(20,32,25,.84);-webkit-backdrop-filter:blur(16px);backdrop-filter:blur(16px)}
- #drvbar .btn{min-height:38px;padding:0 12px;border-radius:12px;font-size:14px;background:rgba(255,255,255,.16);color:#fff}
- #drvbar #dvX{background:#ff3b30;color:#fff;order:-1}
- #drvbar .spd{order:-2}
- #drvmsg{top:calc(var(--sat) + 120px)}
- #drvpad{bottom:calc(var(--sab) + 18px)}
+ body #drvbar{top:calc(var(--sat) + 8px);max-width:calc(100% - 16px);padding:8px;gap:6px;border-radius:18px;background:rgba(20,32,25,.84);-webkit-backdrop-filter:blur(16px);backdrop-filter:blur(16px)}
+ body #drvbar .btn{min-height:38px;padding:0 12px;border-radius:12px;font-size:14px;background:rgba(255,255,255,.16);color:#fff}
+ body #drvbar #dvX{background:#ff3b30;color:#fff;order:-1}
+ body #drvbar .spd{order:-2}
+ body #drvmsg{top:calc(var(--sat) + 120px)}
+ body #drvpad{bottom:calc(var(--sab) + 18px)}
  #modal .box{border-radius:16px}
 }
 @media (max-width:760px) and (prefers-color-scheme:dark){:root:not([data-theme=light]) #mtitle{color:#f2f2f7}}
@@ -468,15 +468,22 @@ body.drvon #windChip,body.drvon #hud,body.drvon #mnav,body.drvon #mtitle,body.dr
 <script src="https://cdn.jsdelivr.net/npm/proj4@2.9.2/dist/proj4.js"></script>
 <script type="module" src="app.js"></script>
 <script>
-// iPhone z plochy: obraz sahá pod horní lištu, ale výška okna je o ni kratší – dorovnat spodek
+// iPhone z plochy: obraz sahá pod horní lištu, ale okno je o ni kratší – změřit a dorovnat
 (function () {
+  const pr = document.createElement('div');
+  pr.style.cssText = 'position:fixed;top:0;bottom:0;left:0;width:1px;padding-top:env(safe-area-inset-top);padding-bottom:env(safe-area-inset-bottom);visibility:hidden;pointer-events:none;z-index:-1';
+  document.body.appendChild(pr);
   const fix = () => {
-    const st = navigator.standalone || matchMedia('(display-mode: standalone)').matches;
+    const st = !!(navigator.standalone || matchMedia('(display-mode: standalone)').matches);
     const full = innerHeight > innerWidth ? Math.max(screen.width, screen.height) : Math.min(screen.width, screen.height);
-    const g = st ? full - innerHeight : 0;
-    document.documentElement.style.setProperty('--fixb', (g > 0 && g < 120 ? g : 0) + 'px');
+    const ph = pr.getBoundingClientRect().height, cs = getComputedStyle(pr), sat = parseFloat(cs.paddingTop) || 0, sab = parseFloat(cs.paddingBottom) || 0;
+    const g = st ? Math.round(full - Math.min(ph, innerHeight)) : 0, ok = g > 0 && g < 120;
+    const R = document.documentElement.style;
+    R.setProperty('--fixb', (ok ? g : 0) + 'px');
+    R.setProperty('--satfix', (ok && sat < 1 ? g : 0) + 'px');
+    window.__disp = { st, full, ih: innerHeight, ph: Math.round(ph), sat, sab, g };
   };
-  fix(); addEventListener('resize', fix); addEventListener('orientationchange', () => setTimeout(fix, 300));
+  fix(); addEventListener('resize', fix); addEventListener('orientationchange', () => setTimeout(fix, 400)); setTimeout(fix, 1000);
 })();
 if (!window.claude && 'serviceWorker' in navigator && location.protocol === 'https:') navigator.serviceWorker.register('sw.js').catch(() => {});</script>
 </body>
