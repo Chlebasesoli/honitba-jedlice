@@ -7,6 +7,7 @@ import { LineGeometry } from 'three/addons/lines/LineGeometry.js';
 import { LineMaterial } from 'three/addons/lines/LineMaterial.js';
 import { LineSegments2 } from 'three/addons/lines/LineSegments2.js';
 import { LineSegmentsGeometry } from 'three/addons/lines/LineSegmentsGeometry.js';
+import { TEMATA, DOBY, MESICE } from './lexikon.js';
 
 const $ = s => document.querySelector(s);
 const esc = s => String(s ?? '').replace(/[&<>"']/g, c => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[c]));
@@ -1685,6 +1686,7 @@ function applyWind() {
   for (const x of $('#windrose').children) x.setAttribute('aria-pressed', windSrc === 'manual' && x.dataset.w !== 'off' && +x.dataset.w === wind);
   renderWind(); compose(); updateWindChip();
   if (route) calcRoute(false); else if (wxOpen) renderWx(); else if (selected && !editing) renderDetail();
+  if (lexVisible()) renderLex();
 }
 const windWord = s => s == null ? '' : s < 1 ? 'bezvětří' : s < 3 ? 'slabý' : s < 6 ? 'mírný' : s < 10 ? 'čerstvý' : 'silný';
 const fmtWind = (dir, spd) => `od ${dirOf(dir)}${spd != null ? ` · ${String(spd.toFixed(1)).replace('.', ',')} m/s (${windWord(spd)})` : ''}`;
@@ -1835,6 +1837,10 @@ function renderWx() {
    ${cards ? `<h3 class="wxt">Nejbližší čekané</h3>${cards}` : '<p class="note">Předpověď zatím není k dispozici – načte se při další aktualizaci.</p>'}
    <h3 class="wxt">Měsíc dnes v noci</h3>${moon}
    ${tbl ? `<h3 class="wxt">Po hodinách</h3>${tbl}<p class="note">Šipka ukazuje, kam vítr fouká, číslo je rychlost v m/s. 🌙 = kolik světla dává měsíc.</p>` : ''}
+   <h3 class="wxt">Vítr u země</h3>
+   <p class="note" style="margin:0 0 6px">Předpověď udává vítr <b>10 m nad zemí</b> jako průměr pro oblast asi 9 × 9 km. Kde se pohybujete vy, je vítr slabší a mění se podle místa. Mapa ho přepočítává podle porostu a terénu – u zařízení v detailu („Vítr tady“), na štítku nahoře pro střed mapy a rychlostí šipek ve vrstvě větru.</p>
+   <dl class="kv wxgw">${(() => { if (windSpd == null) return ''; const u = windSpd, r = (k, f) => `<dt>${k}</dt><dd>~${num(u * f)} m/s</dd>`; return r('Louka, 2 m nad zemí', logProf(2, Z0_LOUKA)) + r('Kazatelna 4 m na louce (oči 5,5 m)', logProf(5.5, Z0_LOUKA)) + r('V lese u země', 0.3) + r('Louka těsně za stěnou lesa', logProf(2, Z0_LOUKA) * 0.4) + r('Hřbet / vrchol', logProf(2, Z0_LOUKA) * 1.25) + r('Údolí', logProf(2, Z0_LOUKA) * 0.7); })()}</dl>
+   <p class="note">V údolích se vítr u země navíc stáčí podél údolí a při bezvětří převládá termika (večer dolů, ráno nahoru). Nárazy bývají asi o polovinu silnější než průměr.</p>
    <h3 class="wxt">Co dělá zvěř</h3><ul class="wxtips">${wxTips(fNow, ll).map(t => `<li>${t}</li>`).join('')}</ul>
    <p class="note">Hodnocení je orientační podle obecné myslivecké praxe. Předpověď ${esc(windFc?.zdroj || 'MET Norway (yr.no)')} pro střed honitby${windFc?.upd ? `, aktualizováno ${dayLbl(Date.parse(windFc.upd))} ${hhmm(Date.parse(windFc.upd))}` : ''}.</p>
   </div>`;
@@ -1857,7 +1863,8 @@ function updateWindChip() {
   const on = L.vitr && !drv.on;
   c.hidden = !on;
   if (!on) return;
-  c.innerHTML = wind == null ? 'Vítr: neznám směr' : `<span class="warr sm" style="transform:rotate(${(wind + 180).toFixed(0)}deg)">↑</span> od ${dirOf(wind)}${windSpd != null ? ' · ' + num(windSpd) + ' m/s' : ''}${windSrc === 'manual' ? ' · ručně' : windAt ? ' · ' + dayLbl(windAt) + ' ' + hhmm(windAt) : ' · teď'}`;
+  const tg = fromW(fp.on ? camera.position : controls.target), g = wind != null && windSpd != null && tg.x > 0 && tg.y > 0 && tg.x < SIZE && tg.y < SIZE ? gwTxt(tg.x, tg.y, 2) : null;
+  c.innerHTML = wind == null ? 'Vítr: neznám směr' : `<span class="warr sm" style="transform:rotate(${(wind + 180).toFixed(0)}deg)">↑</span> od ${dirOf(wind)}${windSpd != null ? ' · ' + num(windSpd) + ' m/s ve 10 m' : ''}${g ? ` · <b>u země ~${num(g.spd)} m/s</b>` : ''}${windSrc === 'manual' ? ' · ručně' : windAt ? ' · ' + dayLbl(windAt) + ' ' + hhmm(windAt) : ''}`;
 }
 function buildWindFx() {
   const N = LQ ? 260 : 520;
@@ -1887,9 +1894,9 @@ function stepWindFx(dt) {
     const p = w.P[i];
     if (first || p.age >= p.life || Math.hypot(p.x - c.x, p.y - c.y) > R * 1.15 || p.x < 0 || p.y < 0 || p.x > SIZE || p.y > SIZE) respawnP(p, c.x, c.y, R, first);
     p.age += dt;
-    const a = to + p.j, dx = Math.sin(a), dy = Math.cos(a);
-    p.x += dx * v * dt; p.y += dy * v * dt;
-    const fade = Math.min(1, p.age / 0.6, (p.life - p.age) / 0.6), l = len * Math.max(0.05, fade);
+    const a = to + p.j, dx = Math.sin(a), dy = Math.cos(a), gf = gwAt(p.x, p.y);   // vítr u země v tomto místě
+    p.x += dx * v * gf * dt; p.y += dy * v * gf * dt;
+    const fade = Math.min(1, p.age / 0.6, (p.life - p.age) / 0.6), l = len * Math.max(0.05, fade) * (0.35 + 0.65 * Math.min(1.3, gf));
     const x0 = p.x - dx * l, y0 = p.y - dy * l;
     const g0 = wy(hAt(x0, y0) + Math.max(cAt(x0, y0), 0)) + lift, g1 = wy(hAt(p.x, p.y) + Math.max(cAt(p.x, p.y), 0)) + lift;
     // čárka + hrot šipky ve směru větru
@@ -1898,8 +1905,145 @@ function stepWindFx(dt) {
     for (const [k, s] of [[1, 0.5], [2, -0.5]]) { const b = a + Math.PI + s; set(k, hx, g1, hz, hx + Math.sin(b) * hl, g1, hz - Math.cos(b) * hl); }
   }
   w.geo.setPositions(w.pos);
+  w.chipT = (w.chipT || 0) + dt; if (w.chipT > 0.5) { w.chipT = 0; updateWindChip(); }
   return true;
 }
+
+// ---------- vítr u země: přepočet předpovědi (10 m nad zemí, průměr pro ~9 km) na konkrétní místo ----------
+// Činitele: povrch (louka – logaritmický profil, les – vítr pod korunami), závětří za porostem,
+// poloha v terénu (hřbet / údolí) a závětří za kopcem proti větru. Orientační odhad.
+const Z0_LOUKA = 0.05, Z0_KROVI = 0.3;
+const logProf = (z, z0) => Math.log(Math.max(z, z0 * 2) / z0) / Math.log(10 / z0);
+function groundWind(x, y, zag = 2, dirFrom = wind, cOver = null) {
+  if (dirFrom == null) return null;
+  const to = (dirFrom + 180) * Math.PI / 180, ux = Math.sin(to), uy = Math.cos(to);   // kam fouká
+  const c = Math.max(0, cOver ?? cAt(x, y)), h0 = hAt(x, y), why = [];
+  let f;
+  if (c > 6) {   // v porostu: pod korunami zbývá zlomek, nad korunami (vysoká kazatelna) víc
+    f = zag >= c ? logProf(zag - c * 0.7 + 1, 1) : 0.25 + 0.35 * Math.min(1, zag / c);
+    why.push(zag >= c ? 'nad korunami porostu' : `v porostu (stromy ${Math.round(c)} m) – vítr brzdí koruny`);
+  } else {
+    f = logProf(zag, c > 1.5 ? Z0_KROVI : Z0_LOUKA);
+    why.push(`${c > 1.5 ? 'nízký porost/křoví' : 'volná plocha'}, ${num(zag, 0)} m nad zemí`);
+    // závětří za stěnou lesa proti větru: vliv asi do 10× výšky stromů
+    let sh = 1;
+    for (let d = 10; d <= 260; d += 10) { const H = cAt(x - ux * d, y - uy * d); if (H > 8 && d < 10 * H) { sh = Math.min(sh, 0.3 + 0.7 * d / (10 * H)); break; } }
+    if (sh < 0.95) { f *= sh; why.push('závětří za porostem'); }
+  }
+  // poloha v terénu: hřbet zrychluje, údolí brzdí
+  let s = 0; for (let k = 0; k < 8; k++) { const a = k * Math.PI / 4; s += hAt(x + Math.cos(a) * 250, y + Math.sin(a) * 250); }
+  const tpi = h0 - s / 8, tf = Math.max(0.6, Math.min(1.35, 1 + tpi / 80));
+  if (tf > 1.08) why.push('vyvýšené místo / hřbet'); else if (tf < 0.92) why.push('údolí nebo terénní deprese');
+  // závětří za terénem proti větru
+  let ang = 0; for (let d = 40; d <= 500; d += 40) ang = Math.max(ang, Math.atan((hAt(x - ux * d, y - uy * d) - h0) / d));
+  const lf = ang > 0.08 ? Math.max(0.45, 1 - (ang - 0.08) * 3) : 1;
+  if (lf < 0.95) why.push('závětří za kopcem');
+  return { f: Math.max(0.08, Math.min(1.5, f * tf * lf)), why };
+}
+// mřížka činitelů pro vrstvu větru (počítá se znovu při změně směru)
+let gwGrid = null;
+function gwAt(x, y) {
+  if (wind == null) return 1;
+  const key = Math.round(wind / 5);
+  if (!gwGrid || gwGrid.key !== key) {
+    const S = 40, n = Math.ceil(SIZE / S), a = new Float32Array(n * n).fill(-1);
+    gwGrid = { key, S, n, a };
+  }
+  const g = gwGrid, i = Math.max(0, Math.min(g.n - 1, Math.floor(x / g.S))), j = Math.max(0, Math.min(g.n - 1, Math.floor(y / g.S))), k = j * g.n + i;
+  if (g.a[k] < 0) g.a[k] = groundWind((i + 0.5) * g.S, (j + 0.5) * g.S, 2).f;   // líně, jen kde je potřeba
+  return g.a[k];
+}
+const gwTxt = (x, y, zag, cOver = null) => { const g = groundWind(x, y, zag, wind, cOver); if (!g || windSpd == null) return null; return { spd: windSpd * g.f, ...g }; };
+
+// ---------- lexikon: tipy na míru honitbě podle období, času a větru ----------
+let lexTopic = null;
+const pip = (x, y, P) => { let c = false; for (let i = 0, j = P.length - 1; i < P.length; j = i++) { const [xi, yi] = P[i], [xj, yj] = P[j]; if ((yi > y) !== (yj > y) && x < (xj - xi) * (y - yi) / (yj - yi) + xi) c = !c; } return c; };
+let lexLoukyTxt = null;
+function lexMeadows() {
+  if (lexLoukyTxt) return lexLoukyTxt;
+  const names = (VEC.nazvy || []).filter(n => n.k !== 'voda');
+  const out = [];
+  for (const p of VEC.louka || []) {
+    const r = p.c?.[0]; if (!r || r.length < 3) continue;
+    let a = 0, cx = 0, cy = 0;
+    for (let i = 0, j = r.length - 1; i < r.length; j = i++) { const f = r[j][0] * r[i][1] - r[i][0] * r[j][1]; a += f; cx += (r[j][0] + r[i][0]) * f; cy += (r[j][1] + r[i][1]) * f; }
+    a /= 2; if (Math.abs(a) < 3e4) continue; cx /= 6 * a; cy /= 6 * a;
+    if (boundary && !pip(cx, cy, boundary)) continue;
+    let best = null, bd = 1600; for (const n of names) { const d = Math.hypot(n.c[0] - cx, n.c[1] - cy); if (d < bd) { bd = d; best = n; } }
+    out.push({ ha: Math.abs(a) / 1e4, n: best?.n });
+  }
+  out.sort((p, q) => q.ha - p.ha);
+  const seen = new Set(), top = [];
+  for (const m of out) { const k = m.n || '?'; if (seen.has(k)) continue; seen.add(k); top.push(m); if (top.length >= 4) break; }
+  lexLoukyTxt = top.length ? top.map(m => `${m.n || 'louka'} (${Math.round(m.ha)} ha)`).join(', ') : 'louky a paseky v honitbě';
+  return lexLoukyTxt;
+}
+function lexFill(t) {
+  const ll = WX_LL(), now = new Date(), st = ASTRO.sunTimes(new Date(now.getFullYear(), now.getMonth(), now.getDate(), 12), ll.lat, ll.lon), mi = ASTRO.moonIllum(new Date(now.getFullYear(), now.getMonth(), now.getDate(), 22));
+  const devs = [...devices.values()];
+  const kaz = devs.filter(d => ['kazatelna', 'posed', 'zebrik'].includes(d.typ)), krm = devs.filter(d => ['krmelec', 'zasypnik', 'slaniste', 'vnadiste', 'kaliste', 'napajedlo'].includes(d.typ));
+  const nm = a => a.slice(0, 5).map(d => d.nazev || TYPES[d.typ]?.n).join(', ') + (a.length > 5 ? ' …' : '');
+  return t.replace(/\{louky\}/g, lexMeadows())
+    .replace(/\{kazatelny\}/g, kaz.length ? `${kaz.length} v mapě: ${nm(kaz)}` : 'zatím žádné v mapě')
+    .replace(/\{krmeni\}/g, krm.length ? nm(krm) : 'krmelce, slaniště a vnadiště – přidejte je do mapy')
+    .replace(/\{vychod\}/g, hm(st.rise)).replace(/\{zapad\}/g, hm(st.set)).replace(/\{soumrak\}/g, hm(st.dusk)).replace(/\{svitani\}/g, hm(st.dawn))
+    .replace(/\{mesic\}/g, `${Math.round(mi.fraction * 100)} % (${moonName(mi.phase)})`);
+}
+const mmdd = d => String(d.getMonth() + 1).padStart(2, '0') + '-' + String(d.getDate()).padStart(2, '0');
+const fmtMD = s => { const [m, d] = s.split('-').map(Number); return `${d}. ${m}.`; };
+function dobaOpen(od, do_, d = new Date()) { const t = mmdd(d); return od <= do_ ? t >= od && t <= do_ : t >= od || t <= do_; }
+// rada ke kazatelně pro daný čas: vítr u země vůči směru výhledu, za bezvětří termika
+function standAdvice(d, ms, kind) {
+  const t = TYPES[d.typ]; if (!t?.dir || d.typ === 'fotopast' || d.smer == null || d.smer === '') return null;
+  const f = windSrc === 'manual' ? (wind != null ? { dir: wind, spd: 3 } : null) : fcAt(ms); if (!f) return null;
+  const sm = +d.smer * Math.PI / 180, x = d.loc.x, y = d.loc.y, zag = (+(d.vyska || t.h) || 0) + 1.5;
+  const cO = Math.min(...[0, 10, 20, 30].map(r => cAt(x + Math.sin(sm) * r, y + Math.cos(sm) * r)));
+  const g = groundWind(x, y, zag, f.dir, cO), spd = f.spd * (g?.f ?? 0.6);
+  if (spd < 0.8) {
+    const dh = hAt(x + Math.sin(sm) * 90, y + Math.cos(sm) * 90) - hAt(x, y), up = kind === 'rano';
+    if (Math.abs(dh) < 3) return { r: 1, t: `skoro bezvětří (~${num(spd)} m/s), rovina – pach se drží u kazatelny` };
+    const bad = up ? dh > 0 : dh < 0;   // ráno pach stoupá do svahu, večer a v noci stéká dolů
+    return bad ? { r: 0, t: `bezvětří – termika ${up ? 'nese pach do svahu' : 'stéká dolů'} do výhledu` } : { r: 2, t: `bezvětří – termika nese pach ${up ? 'do svahu' : 'dolů'} mimo výhled` };
+  }
+  const df = Math.abs(angDiff(f.dir * Math.PI / 180, sm)) * 180 / Math.PI;
+  const w = `vítr od ${dirOf(f.dir)} ~${num(spd)} m/s`;
+  return df <= 60 ? { r: 2, t: `${w} – fouká od výhledu k vám` } : df >= 120 ? { r: 0, t: `${w} – nese pach do výhledu` } : { r: 1, t: `${w} – boční vítr` };
+}
+function renderLex() {
+  const el = $('#lex'); if (!el || !META) return;
+  if (lexTopic) {
+    const T = TEMATA.find(x => x.id === lexTopic);
+    el.innerHTML = `<button class="btn lexback" id="lexBack">‹ Lexikon</button><h2 class="lexh">${T.ico} ${esc(T.n)}</h2>`
+      + T.sec.map(s => `<div class="lexcard"><h3>${esc(s.h)}</h3><div class="lexb">${lexFill(s.b)}</div></div>`).join('')
+      + `<p class="note">Obecné rady podle myslivecké praxe, upravené pro honitbu Jedlice. Doby lovu vždy ověřte v platné vyhlášce a v plánu mysliveckého hospodaření.</p>`;
+    el.querySelector('#lexBack').onclick = () => { lexTopic = null; renderLex(); el.closest('.pane').scrollTop = 0; };
+    return;
+  }
+  const now = new Date(), m = now.getMonth(), ll = WX_LL();
+  const chips = DOBY.map(([k, n, , od, dd]) => { const o = dobaOpen(od, dd, now); return `<span class="lchip ${o ? 'on' : ''}">${o ? '✓' : '✗'} ${esc(n)} <small>${od === '01-01' && dd === '12-31' ? 'celoročně' : o ? 'do ' + fmtMD(dd) : 'od ' + fmtMD(od)}</small></span>`; }).join('');
+  // nejbližší čekaná a doporučení kazatelen
+  let sit = '';
+  const w = windFc || windSrc === 'manual' ? wxWindows(ll).find(x => x.b > Date.now()) : null;
+  const stands = [...devices.values()].filter(d => TYPES[d.typ]?.dir && d.typ !== 'fotopast');
+  if (!stands.length) sit = '<p class="note">Přidejte do mapy kazatelny a posedy se směrem výhledu – tady se pak ukáže, kam se podle větru hodí sednout.</p>';
+  else if (!w) sit = '<p class="note">Předpověď větru zatím není – nastavte vítr ručně v Nástrojích → Vítr.</p>';
+  else {
+    const mid = (w.a + w.b) / 2, rows = stands.map(d => ({ d, a: standAdvice(d, mid, w.k) })).filter(x => x.a).sort((p, q) => q.a.r - p.a.r || (p.d.nazev || '').localeCompare(q.d.nazev || '', 'cs'));
+    const noDir = stands.length - rows.length;
+    sit = `<p class="lexwhen"><b>${w.n}</b> ${dayLbl(w.a)} ${hhmm(w.a)}–${hhmm(w.b)}</p>`
+      + `<div class="lexst">${rows.slice(0, 12).map(({ d, a }) => `<button data-id="${esc(d.id)}" class="r${a.r}"><span class="dot">${a.r === 2 ? '✓' : a.r === 1 ? '~' : '✗'}</span><span><b>${esc(d.nazev || TYPES[d.typ].n)}</b><small>${esc(a.t)}</small></span></button>`).join('')}</div>`
+      + (noDir ? `<p class="note">${noDir} ${noDir === 1 ? 'zařízení nemá' : 'zařízení nemají'} vyplněný směr výhledu – doplňte ho v úpravě zařízení.</p>` : '');
+  }
+  el.innerHTML = `<div class="lexcard"><h3>Kam dnes sednout</h3>${sit}</div>
+   <div class="lexcard today"><h3>${now.getDate()}. ${now.getMonth() + 1}. · ${MESICE[m].n}</h3><p>${esc(MESICE[m].t)}</p><div class="lchips">${chips}</div><small class="note">Doby lovu podle vyhl. 245/2002 Sb. – ověřte platné znění.</small></div>
+   <h3 class="lext">Témata</h3>
+   <div class="lexgrid">${TEMATA.map(T => `<button data-t="${T.id}"><span class="i">${T.ico}</span>${esc(T.n)}</button>`).join('')}<button data-wx="1"><span class="i">🌦️</span>Počasí na čekanou</button></div>
+   <details class="lexcal"><summary>Roční kalendář myslivce</summary>${MESICE.map((x, i) => `<div class="${i === m ? 'cur' : ''}"><b>${x.n}</b><p>${esc(x.t)}</p></div>`).join('')}</details>`;
+  el.querySelectorAll('.lexgrid button[data-t]').forEach(b => b.onclick = () => { lexTopic = b.dataset.t; renderLex(); el.closest('.pane').scrollTop = 0; });
+  el.querySelector('.lexgrid button[data-wx]').onclick = () => { closeSheet(); openWx(); };
+  el.querySelectorAll('.lexst button').forEach(b => b.onclick = () => { closeSheet(); select(b.dataset.id, true); });
+}
+const lexVisible = () => $('#p-lex')?.classList.contains('on');
 
 // ---------- příchod po větru a chůze mimo cesty ----------
 // pen(x, y) ≥ 1: jak moc je místo nevhodné pro příchod k cíli – vítr odsud nese pach do prostoru, který se z kazatelny sleduje,
@@ -2052,7 +2196,7 @@ async function initDB() {
     }
     status('on', `Sdíleno · ${devices.size} ${devices.size === 1 ? 'zařízení' : 'zařízení'}`);
     if (treeQueue.length) { refreshTreesNear(treeQueue); treeQueue = []; }
-    renderList(); compose(); dirty = true;
+    renderList(); compose(); dirty = true; if (lexVisible()) renderLex();
     if (selected && devices.get(selected) && !editing && !route) renderDetail();
     restoreSelection();
   }, err => { clearTimeout(timer); status('off', 'Sdílená data nejsou dostupná'); });
@@ -2171,6 +2315,7 @@ function renderDetail() {
     ${d.kontrola ? `<dt>Kontrola</dt><dd>${esc(fmtDate(d.kontrola))}</dd>` : ''}
     <dt>Poloha</dt><dd>${esc(fmtLL(ll))}</dd>
     <dt>Porost</dt><dd>${por > 2 ? 'v porostu, stromy kolem ' + Math.round(por) + ' m' : 'volná plocha'}</dd>
+    ${(() => { const zag = (+(d.vyska || (t.dir ? t.h : 0)) || 0) + 1.5, sm = t.dir && d.smer != null && d.smer !== '' ? +d.smer * Math.PI / 180 : null, cO = sm != null ? Math.min(...[0, 10, 20, 30].map(r => cAt(d.loc.x + Math.sin(sm) * r, d.loc.y + Math.cos(sm) * r))) : null, g = gwTxt(d.loc.x, d.loc.y, zag, cO); if (!g) return ''; return `<dt>Vítr tady</dt><dd><b>~${num(g.spd)} m/s</b> v ${num(zag, 1)} m nad zemí (${Math.round(g.f * 100)} % předpovědi pro 10 m)<br><small class="note">${esc(g.why.join(', '))}</small></dd>`; })()}
    </dl>
    ${d.pozn ? `<p style="white-space:pre-wrap;margin:6px 0 10px" id="dpozn"></p>` : ''}
    <div class="photos" id="dph"></div>
@@ -2593,6 +2738,7 @@ for (const b of document.querySelectorAll('#tabs button')) b.onclick = () => sho
 function showPane(id) {
   for (const b of document.querySelectorAll('#tabs button')) b.setAttribute('aria-selected', b.dataset.p === id);
   for (const p of document.querySelectorAll('.pane')) p.classList.toggle('on', p.id === id);
+  if (id === 'p-lex') renderLex();
 }
 for (const b of document.querySelectorAll('#mnav button[data-p]')) b.onclick = () => {
   const s = $('#side'), open = s.classList.contains('open') && $('#' + b.dataset.p).classList.contains('on');

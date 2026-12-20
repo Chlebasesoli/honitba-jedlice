@@ -160,6 +160,24 @@ label.chk input{width:20px;height:20px;accent-color:var(--forest2)}
 .wxtab{display:flex;gap:4px;overflow-x:auto;padding-bottom:4px;-webkit-overflow-scrolling:touch}
 .wxtab>div{flex:0 0 52px;display:flex;flex-direction:column;align-items:center;gap:2px;background:rgba(0,0,0,.04);border-radius:8px;padding:5px 2px;font-size:12px}
 .wxtab b{font-size:15px}.wxtab .dl{font-weight:700;white-space:nowrap}
+.lexcard{background:rgba(255,255,255,.6);border:1px solid rgba(0,0,0,.08);border-radius:12px;padding:10px 12px;margin:0 0 10px}
+.lexcard h3{font:700 18px "Barlow Condensed",sans-serif;margin:0 0 4px}.lexcard p{margin:0 0 6px;font-size:14.5px;line-height:1.4}
+.lexcard.today{border-left:5px solid var(--acc)}
+.lexb{font-size:15px;line-height:1.45}.lexb ul{padding-left:18px;margin:4px 0;display:grid;gap:5px}
+.lchips{display:flex;flex-wrap:wrap;gap:5px;margin:6px 0}.lchip{font-size:13px;padding:4px 8px;border-radius:14px;background:rgba(192,57,43,.1);color:#7a2219}.lchip.on{background:rgba(46,139,78,.14);color:#1d5c33}.lchip small{opacity:.8}
+.lexwhen{font-size:14px;margin:0 0 6px}
+.lexst{display:grid;gap:6px}.lexst button{display:flex;gap:10px;align-items:center;text-align:left;border:1px solid rgba(0,0,0,.1);background:#fff;border-radius:10px;padding:8px 10px;min-height:52px;font:inherit;color:inherit}
+.lexst .dot{flex:none;width:30px;height:30px;border-radius:50%;display:grid;place-items:center;font-weight:800;color:#fff;background:#999}
+.lexst .r2 .dot{background:#2e8b4e}.lexst .r1 .dot{background:#d19a1c}.lexst .r0 .dot{background:#c0392b}
+.lexst small{display:block;font-size:13px;opacity:.8}
+.lext{font:700 18px "Barlow Condensed",sans-serif;margin:14px 0 8px}
+.lexgrid{display:grid;grid-template-columns:1fr 1fr;gap:8px}
+.lexgrid button{min-height:72px;border-radius:12px;border:1px solid rgba(0,0,0,.1);background:#fff;font:600 15px Barlow,sans-serif;color:var(--ink);display:flex;flex-direction:column;align-items:center;justify-content:center;gap:3px;padding:8px}
+.lexgrid .i{font-size:26px;line-height:1}
+.lexcal{margin-top:12px}.lexcal summary{font:700 17px "Barlow Condensed",sans-serif;cursor:pointer;padding:8px 0;min-height:40px}
+.lexcal div{padding:6px 10px;border-left:3px solid transparent}.lexcal div.cur{border-left-color:var(--acc);background:rgba(255,122,38,.08)}.lexcal p{margin:2px 0 0;font-size:14px}
+.lexback{margin-bottom:8px;position:sticky;top:0;z-index:1}
+.lexh{font:700 26px "Barlow Condensed",sans-serif;margin:4px 0 10px}
 .wxtips{padding-left:18px;font-size:14px;display:grid;gap:6px;margin:0}
 .kv{display:grid;grid-template-columns:auto 1fr;gap:4px 14px;font-size:14px}
 .kv span:nth-child(odd){color:var(--mut)}
@@ -175,6 +193,7 @@ label.chk input{width:20px;height:20px;accent-color:var(--forest2)}
  #stage{position:fixed;inset:0}
  #mnav{display:flex;position:fixed;left:10px;right:10px;bottom:10px;gap:6px;z-index:4;background:var(--forest);border-radius:14px;padding:6px;box-shadow:0 4px 16px rgba(0,0,0,.35)}
  #mnav button{flex:1;border:0;background:transparent;color:#e6efe7;font-weight:600;min-height:44px;border-radius:10px}
+ #mnav #mAdd{flex:0 0 54px;font-size:26px;line-height:1}
  #mnav button.acc{background:var(--acc);color:#fff}
  #mtitle{position:absolute;left:12px;top:12px;background:var(--forest);color:#fff;border-radius:12px;padding:7px 12px;z-index:3}
  #mtitle h1{font-size:22px}
@@ -235,8 +254,10 @@ body.drvon #windChip,body.drvon #hud,body.drvon #mnav,body.drvon #mtitle,body.dr
    <button role="tab" id="t-zar" aria-selected="true" data-p="p-zar">Zařízení</button>
    <button role="tab" id="t-vrs" aria-selected="false" data-p="p-vrs">Vrstvy</button>
    <button role="tab" id="t-nas" aria-selected="false" data-p="p-nas">Nástroje</button>
+   <button role="tab" id="t-lex" aria-selected="false" data-p="p-lex">Lexikon</button>
   </div>
 
+  <section class="pane" id="p-lex"><div id="lex"></div></section>
   <section class="pane on" id="p-zar">
    <button class="btn acc big" id="addBtn">+ Přidat zařízení</button>
    <div class="row" style="margin-top:10px"><input type="search" id="q" placeholder="Hledat zařízení nebo místo (např. Vyhlídky)" aria-label="Hledat"></div>
@@ -310,7 +331,7 @@ body.drvon #windChip,body.drvon #hud,body.drvon #mnav,body.drvon #mtitle,body.dr
   <div id="drvpad"><div><button data-k="lt" aria-label="Doleva">◀</button><button data-k="rt" aria-label="Doprava">▶</button></div><div><button data-k="dn" id="padDn">Brzda</button><button data-k="up" id="padUp">Plyn</button></div></div>
  </main>
 </div>
-<nav id="mnav"><button data-p="p-zar">Zařízení</button><button data-p="p-vrs">Vrstvy</button><button data-p="p-nas">Nástroje</button><button class="acc" id="mAdd">+ Přidat</button></nav>
+<nav id="mnav"><button data-p="p-zar">Zařízení</button><button data-p="p-vrs">Vrstvy</button><button data-p="p-nas">Nástroje</button><button data-p="p-lex">Lexikon</button><button class="acc" id="mAdd" aria-label="Přidat zařízení">+</button></nav>
 <div id="modal" role="dialog" aria-modal="true"><div class="box" id="mbox"></div></div>
 
 <script src="https://cdn.jsdelivr.net/npm/proj4@2.9.2/dist/proj4.js"></script>
