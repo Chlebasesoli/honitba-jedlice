@@ -7,6 +7,9 @@
 <meta name="apple-mobile-web-app-capable" content="yes">
 <meta name="apple-mobile-web-app-status-bar-style" content="black-translucent">
 <meta name="apple-mobile-web-app-title" content="Jedlice">
+<link rel="manifest" href="manifest.webmanifest">
+<link rel="apple-touch-icon" href="icon-180.png">
+<link rel="icon" href="icon-192.png">
 <title>Honitba Jedlice – 3D mapa</title>
 <meta name="claude:search" content="Interaktivní 3D mapa honitby v lesích u Nových Hradů: skutečný terén z laserového skenování, jednotlivé stromy, lesní cesty, potoky a pomístní názvy. Členové spolku do ní zakládají myslivecká zařízení – kazatelny, posedy, fotopasti, krmelce – s fotkami a deníkem kontrol. Umí výhled z kazatelny, pohled z místa, vítr a měření vzdáleností.">
 <link rel="preconnect" href="https://fonts.googleapis.com">
@@ -321,6 +324,17 @@ label.chk input{width:20px;height:20px;accent-color:var(--forest2)}
  #modal .box{border-radius:16px}
 }
 @media (max-width:760px) and (prefers-color-scheme:dark){:root:not([data-theme=light]) #mtitle{color:#f2f2f7}}
+#login{position:fixed;inset:0;z-index:40;display:grid;place-items:center;padding:24px;background:radial-gradient(120% 80% at 50% 0%,#2f5a42,#13251b);color:#fff;font-family:-apple-system,BlinkMacSystemFont,"Segoe UI",Roboto,system-ui,sans-serif;overflow:auto}
+#login .lbox{width:100%;max-width:360px;text-align:center}
+#login .lic{width:84px;height:84px;margin:0 auto 14px;border-radius:20px;background:url(icon-192.png) center/cover;box-shadow:0 10px 30px rgba(0,0,0,.35)}
+#login h1{font:700 28px -apple-system,BlinkMacSystemFont,system-ui,sans-serif;letter-spacing:-.02em;margin-bottom:6px}
+#login .lsub{color:#c9dccd;margin:4px 0 14px;font-size:15px}
+#login form{display:flex;flex-direction:column;gap:10px}
+#login input{width:100%;border:0;border-radius:12px;padding:0 14px;min-height:50px;font-size:17px;background:rgba(255,255,255,.95);color:#1c1c1e}
+#login .btn{border:0;border-radius:14px;min-height:50px;font-size:17px;font-weight:600;background:#ff6b1a;color:#fff;width:100%}
+#login .lerr{min-height:18px;margin:0;color:#ffd2b8;font-size:14px}
+#login .lrow{display:flex;justify-content:center;gap:18px;margin-top:16px;flex-wrap:wrap}
+#login .lnk{border:0;background:none;color:#fff;font-size:15px;font-weight:600;opacity:.85;padding:8px}
 #drvbar{position:absolute;left:50%;top:12px;transform:translateX(-50%);display:none;gap:6px;align-items:center;z-index:6;background:rgba(20,32,25,.86);padding:6px 8px;border-radius:14px;color:#fff;flex-wrap:wrap;justify-content:center;width:max-content;max-width:calc(100% - 20px)}
 #drvbar.on{display:flex}
 #drvbar .btn{background:rgba(255,255,255,.12);border-color:rgba(255,255,255,.22);color:#fff}
@@ -410,6 +424,8 @@ body.drvon #windChip,body.drvon #hud,body.drvon #mnav,body.drvon #mtitle,body.dr
    <div class="sec">Přejít na souřadnice</div>
    <div class="row"><input type="text" id="gotoIn" placeholder="např. 48.7412N, 14.7946E" aria-label="Souřadnice"><button class="btn" id="gotoBtn">Přejít</button></div>
    <p class="note">Vlož souřadnice z Mapy.cz nebo z GPS v telefonu (prohlížeč tady polohu sám zjistit nemůže).</p>
+   <div class="sec">Účet a záloha</div>
+   <div id="acct"></div>
    <div class="sec">O datech</div>
    <p class="note">Terén: DMR 5G (letecké laserové skenování), stromy: rozdíl DMP 1G − DMR 5G, letecký snímek: Ortofoto ČR, cesty, potoky a budovy: ZABAGED, názvy: Geonames. Vše © ČÚZK. Hranice honitby: Myslivecký portál ÚHÚL / NLI (právně nezávazná). Les odpovídá skutečné výšce a hranicím porostů z leteckého laserového skenování. Jednotlivé stromy jsou ale rozmístěné dopočtem podle výšky porostu, ne kus po kuse. Jehličnaté a listnaté jsou rozlišené podle barvy na leteckém snímku, takže se občas spletou.</p>
   </section>
@@ -444,5 +460,6 @@ body.drvon #windChip,body.drvon #hud,body.drvon #mnav,body.drvon #mtitle,body.dr
 
 <script src="https://cdn.jsdelivr.net/npm/proj4@2.9.2/dist/proj4.js"></script>
 <script type="module" src="app.js"></script>
+<script>if (!window.claude && 'serviceWorker' in navigator && location.protocol === 'https:') navigator.serviceWorker.register('sw.js').catch(() => {});</script>
 </body>
 </html>

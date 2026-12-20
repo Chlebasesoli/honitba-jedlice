@@ -1,0 +1,25 @@
+rules_version = '2';
+// Pravidla databáze pro samostatnou aplikaci Honitba Jedlice.
+// Vlož je ve Firebase konzoli: Firestore Database → Rules → Publish.
+service cloud.firestore {
+  match /databases/{database}/documents {
+    function mail() { return request.auth.token.email.lower(); }
+    function clen() { return request.auth != null && exists(/databases/$(database)/documents/clenove/$(mail())); }
+    function role() { return get(/databases/$(database)/documents/clenove/$(mail())).data.role; }
+    function editor() { return clen() && role() in ['edit', 'admin']; }
+    function spravce() { return clen() && role() == 'admin'; }
+
+    match /clenove/{email} {
+      allow read: if request.auth != null && (email == mail() || spravce());
+      allow write: if spravce();
+    }
+    match /profily/{uid} {
+      allow read: if clen();
+      allow write: if request.auth != null && request.auth.uid == uid;
+    }
+    match /{kolekce}/{id} {
+      allow read: if clen() && kolekce in ['zarizeni', 'denik', 'zavory', 'fotky', 'nastaveni'];
+      allow write: if editor() && kolekce in ['zarizeni', 'denik', 'zavory', 'fotky', 'nastaveni'];
+    }
+  }
+}

@@ -8,6 +8,7 @@ import { LineMaterial } from 'three/addons/lines/LineMaterial.js';
 import { LineSegments2 } from 'three/addons/lines/LineSegments2.js';
 import { LineSegmentsGeometry } from 'three/addons/lines/LineSegmentsGeometry.js';
 import { TEMATA, DOBY, MESICE } from './lexikon.js';
+import { FIREBASE } from './config.js';
 
 const $ = s => document.querySelector(s);
 const esc = s => String(s ?? '').replace(/[&<>"']/g, c => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[c]));
@@ -2176,18 +2177,25 @@ function computeViewshed(d) {
 }
 
 // ---------- databáze ----------
-let db = null, assets = null, user = null, canWrite = true, names = {};
+let db = null, assets = null, user = null, canWrite = true, names = {}, SA = null, SAc = null;
 const status = (cls, txt) => { const s = $('#status'); s.className = cls; s.querySelector('span').textContent = txt; };
 async function initDB() {
   const timer = setTimeout(() => status('off', 'Sdílená data zatím nedostupná'), 10000);
   try {
-    db = await window.claude?.use?.('db');
-    user = await window.claude?.use?.('user');
-    assets = await window.claude?.use?.('assets');
-  } catch { db = null; }
+    if (window.claude) {
+      db = await window.claude?.use?.('db');
+      user = await window.claude?.use?.('user');
+      assets = await window.claude?.use?.('assets');
+    } else if (FIREBASE) {   // samostatná verze (GitHub Pages + Firebase)
+      status('', 'Přihlašuji…');
+      SA = await import('./standalone.js'); SAc = await SA.connect(FIREBASE);
+      db = SAc.db; user = SAc.user; assets = SAc.assets;
+      wxDirect();
+    }
+  } catch (e) { console.error(e); db = null; }
   if (!db) { clearTimeout(timer); status('off', 'Bez připojení – zařízení se neukládají'); return; }
   try { const c = await user?.can?.('data.write'); if (c === false) canWrite = false; } catch { }
-  refreshWriteUI();
+  refreshWriteUI(); accountUI();
   db.collection('zarizeni').onSnapshot(snap => {
     if (!snap.metadata.fromCache) clearTimeout(timer);
     for (const ch of snap.docChanges()) {
@@ -2202,7 +2210,7 @@ async function initDB() {
   }, err => { clearTimeout(timer); status('off', 'Sdílená data nejsou dostupná'); });
   db.doc('nastaveni/vitr').onSnapshot(s => {
     const d = s.exists ? s.data() : null;
-    windFc = d && Array.isArray(d.h) && d.h.length ? d : null;
+    if (d && Array.isArray(d.h) && d.h.length && (!windFc || String(d.upd) >= String(windFc.upd))) windFc = d;
     applyWind();
   }, () => { });
   db.collection('zavory').onSnapshot(snap => {
@@ -2218,6 +2226,76 @@ async function initDB() {
 function refreshWriteUI() {
   for (const el of [$('#addBtn'), $('#mAdd'), $('#bDraw')]) el.hidden = !canWrite || !db;
   if (!canWrite) status('on', 'Jen pro čtení');
+}
+// ---------- samostatná verze: počasí přímo z MET Norway, účet, členové, záloha ----------
+async function wxDirect() {
+  const take = d => { if (d?.h?.length && (!windFc || String(d.upd) >= String(windFc.upd))) { windFc = d; applyWind(); } };
+  take(store.get('wxfc', null));
+  const get = async () => {
+    try {
+      const r = await fetch(`https://api.met.no/weatherapi/locationforecast/2.0/compact?lat=48.748&lon=14.795&altitude=700`);
+      if (!r.ok) return;
+      const pr = (await r.json()).properties, rows = [];
+      for (const t of pr.timeseries) {
+        const i = t.data.instant.details, n1 = t.data.next_1_hours?.details || {};
+        if (i.wind_speed == null || i.wind_from_direction == null) continue;
+        rows.push([Date.parse(t.time), Math.round(i.wind_from_direction), +i.wind_speed.toFixed(1), +(i.air_temperature ?? 0).toFixed(1), Math.round(i.cloud_area_fraction ?? 0), n1.precipitation_amount ?? null, +(i.air_pressure_at_sea_level ?? 0).toFixed(1), Math.round(i.relative_humidity ?? 0)]);
+      }
+      const d = { upd: pr.meta.updated_at, zdroj: 'MET Norway (yr.no)', h: rows.filter(x => x[0] - rows[0][0] <= 60 * 36e5) };
+      store.set('wxfc', d); take(d);
+    } catch { }
+  };
+  get(); setInterval(get, 45 * 6e4);
+}
+async function backupExport() {
+  const out = { verze: 1, t: Date.now(), zarizeni: {}, denik: {}, zavory: {}, hranice: null, fotky: {} };
+  for (const c of ['zarizeni', 'denik', 'zavory']) { const s = await db.collection(c).get(); for (const d of s.docs) out[c][d.id] = d.data(); }
+  try { const h = await db.doc('nastaveni/hranice').get(); out.hranice = h.exists ? h.data() : null; } catch { }
+  for (const z of Object.values(out.zarizeni)) for (const pid of z.fotky || []) {
+    try {
+      if (SA) out.fotky[pid] = await SA.photoUrl(pid);
+      else { const b = await (await fetch('/_blob/' + pid)).blob(); out.fotky[pid] = await new Promise(ok => { const r = new FileReader(); r.onload = () => ok(r.result); r.readAsDataURL(b); }); }
+    } catch { }
+  }
+  const a = document.createElement('a'); a.href = URL.createObjectURL(new Blob([JSON.stringify(out)], { type: 'application/json' }));
+  a.download = `honitba-jedlice-zaloha-${today()}.json`; document.body.appendChild(a); a.click(); a.remove();
+}
+async function backupImport(file) {
+  const d = JSON.parse(await file.text()); let n = 0;
+  const idMap = {};
+  for (const [pid, url] of Object.entries(d.fotky || {})) { if (!url) continue; const r = await db.collection('fotky').add({ d: url, t: Date.now() }); idMap[pid] = r.id; }
+  for (const [id, z] of Object.entries(d.zarizeni || {})) { await db.doc('zarizeni/' + id).set({ ...z, fotky: (z.fotky || []).map(p => idMap[p]).filter(Boolean) }); n++; }
+  for (const [id, x] of Object.entries(d.denik || {})) await db.doc('denik/' + id).set(x);
+  for (const [id, x] of Object.entries(d.zavory || {})) await db.doc('zavory/' + id).set(x);
+  if (d.hranice) await db.doc('nastaveni/hranice').set(d.hranice);
+  return n;
+}
+function accountUI() {
+  const el = $('#acct'); if (!el) return;
+  const admin = SAc?.role === 'admin', ROLE = { admin: 'správce', edit: 'může upravovat', read: 'jen prohlíží' };
+  el.innerHTML = (SAc ? `<div class="kv"><span>Účet</span><b>${esc(SAc.email)}</b><span>Oprávnění</span><b>${ROLE[SAc.role] || SAc.role}</b></div>
+    <div class="row" style="margin-top:8px"><button class="btn small" id="aOut">Odhlásit</button></div>` : '')
+    + `<div class="row" style="margin-top:8px"><button class="btn small" id="aExp">Stáhnout zálohu dat</button>${admin ? '<label class="btn small" style="display:inline-flex;align-items:center">Nahrát zálohu<input type="file" id="aImp" accept=".json,application/json" hidden></label>' : ''}</div>`
+    + (admin ? `<div class="sec">Členové</div><div id="mList" class="note">Načítám…</div>
+      <div class="row" style="margin-top:8px"><input type="text" id="mMail" style="flex:1 1 100%" placeholder="e-mail nového člena" inputmode="email" autocapitalize="off"><select id="mRole" style="flex:1;width:auto"><option value="edit">upravuje</option><option value="read">jen prohlíží</option><option value="admin">správce</option></select><button class="btn" id="mAddM">Přidat</button></div>
+      <p class="note">Člen si v aplikaci založí účet se stejným e-mailem a hned uvidí mapu.</p>` : '');
+  el.querySelector('#aOut')?.addEventListener('click', () => SAc.signOut());
+  el.querySelector('#aExp').onclick = async e => { const b = e.target; b.disabled = true; b.textContent = 'Připravuji…'; try { await backupExport(); } catch (err) { alertMsg(err); } b.disabled = false; b.textContent = 'Stáhnout zálohu dat'; };
+  el.querySelector('#aImp')?.addEventListener('change', async e => {
+    const f = e.target.files[0]; if (!f) return;
+    try { const n = await backupImport(f); modal(`<p>Nahráno ${n} zařízení i s deníkem, závorami a hranicí.</p><button class="btn" data-close>OK</button>`); } catch (err) { alertMsg(err); }
+  });
+  if (!admin) return;
+  const draw = async () => {
+    const ms = await SA.members.list().catch(() => []);
+    $('#mList').innerHTML = `<ul id="mUl" style="list-style:none;margin:0;padding:0">${ms.map(m => `<li class="lay"><span>${esc(m.email)}<br><small class="note">${ROLE[m.role] || m.role}</small></span>${m.email === SAc.email ? '' : `<button class="btn small danger" data-rm="${esc(m.email)}">Odebrat</button>`}</li>`).join('')}</ul>`;
+    for (const b of $('#mList').querySelectorAll('[data-rm]')) b.onclick = async () => { await SA.members.remove(b.dataset.rm).catch(alertMsg); draw(); };
+  };
+  el.querySelector('#mAddM').onclick = async () => {
+    const m = $('#mMail').value.trim().toLowerCase(); if (!/^\S+@\S+\.\S+$/.test(m)) return;
+    try { await SA.members.set(m, $('#mRole').value); $('#mMail').value = ''; draw(); } catch (err) { alertMsg(err); }
+  };
+  draw();
 }
 async function nameOf(ids) {
   const need = ids.filter(i => i && !(i in names));
@@ -2293,8 +2371,8 @@ function closeDetail() {
 function subscribeLog(id) {
   logUnsub?.(); logUnsub = null; logs = [];
   if (!db) return;
-  logUnsub = db.collection('denik').where('zid', '==', id).orderBy('t', 'desc').limit(50).onSnapshot(s => {
-    logs = s.docs.map(x => ({ id: x.id, ...x.data() }));
+  logUnsub = db.collection('denik').where('zid', '==', id).onSnapshot(s => {
+    logs = s.docs.map(x => ({ id: x.id, ...x.data() })).sort((a, b) => b.t - a.t).slice(0, 50);
     if (selected === id && !editing) renderLog();
   }, () => { });
 }
@@ -2341,8 +2419,8 @@ function renderDetail() {
   const ph = el.querySelector('#dph');
   for (const pid of (d.fotky || []).slice(0, 12)) {
     if (!/^[\w-]+$/.test(pid)) continue;
-    const im = document.createElement('img'); im.src = '/_blob/' + pid; im.alt = 'Fotka zařízení'; im.loading = 'lazy';
-    im.onclick = () => modal(`<img src="/_blob/${pid}" alt="Fotka"><div class="row" style="margin-top:10px"><button class="btn" data-close>Zavřít</button></div>`);
+    const im = document.createElement('img'); setPhoto(im, pid); im.alt = 'Fotka zařízení'; im.loading = 'lazy';
+    im.onclick = () => modal(`<img alt="Fotka"><div class="row" style="margin-top:10px"><button class="btn" data-close>Zavřít</button></div>`, m => setPhoto(m.querySelector('img'), pid));
     ph.appendChild(im);
   }
   el.querySelector('#aVs').onclick = () => {
@@ -2385,6 +2463,7 @@ async function renderLog() {
   }
 }
 let _me;
+function setPhoto(img, pid) { if (SA) SA.photoUrl(pid).then(u => { img.src = u; }); else img.src = '/_blob/' + pid; }
 async function myId() { if (_me === undefined) { try { _me = await user?.id?.() ?? null; } catch { _me = null; } } return _me; }
 function stripDev(d) { const { id, loc, obj, pin, _w, _c, ...rest } = d; return rest; }
 async function saveDev(id, data) {
@@ -2396,6 +2475,7 @@ async function saveDev(id, data) {
   return id;
 }
 function alertMsg(e) {
+  if (e?.code === 'permission-denied') e = { code: 'invalid_argument' };
   const m = e?.code === 'quota_exceeded' ? 'Databáze je plná – smaž staré fotky nebo zařízení.' : e?.code === 'invalid_argument' ? 'Nemáš oprávnění k úpravám. Požádej správce mapy, ať tě pozve jako editora.' : 'Uložení se nepovedlo, zkus to znovu.';
   modal(`<p>${esc(m)}</p><button class="btn" data-close>OK</button>`);
   if (e?.code === 'invalid_argument') { canWrite = false; refreshWriteUI(); }
@@ -2440,7 +2520,7 @@ function renderForm() {
     const box = el.querySelector('#fPh'); if (!box) return; box.innerHTML = '';
     (f.fotky || []).forEach((pid, i) => {
       const w = document.createElement('div'); w.style.position = 'relative';
-      const im = document.createElement('img'); im.src = '/_blob/' + pid; im.alt = 'Fotka';
+      const im = document.createElement('img'); setPhoto(im, pid); im.alt = 'Fotka';
       const x = document.createElement('button'); x.type = 'button'; x.textContent = '×'; x.className = 'btn small'; x.style.cssText = 'position:absolute;right:2px;top:2px;min-height:28px;padding:0 8px';
       x.onclick = () => { f.fotky.splice(i, 1); drawPh(); };
       w.append(im, x); box.appendChild(w);
