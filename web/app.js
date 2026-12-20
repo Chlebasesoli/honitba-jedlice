@@ -1283,7 +1283,7 @@ function renderRoute() {
     sum = r.legs.map(L => (L.mode === 'car' ? '🚗 ' : '🚶 ') + fmtKm(L.len)).join(' + ') + ' · ' + fmtMin(tot)
       + (route.wind && wind != null && rp ? (rp.standBad ? ' · ⛔ vítr' : rp.bad > 60 ? ' · ⚠ vítr' : ' · vítr ✓') : '');
   }
-  el.innerHTML = `<header style="background:#24533d"><h2></h2><p></p><button class="x" aria-label="Zavřít">×</button></header>
+  el.innerHTML = `<header style="--hc:#24533d"><h2></h2><p></p><button class="x" aria-label="Zavřít">×</button></header>
   <div class="body">
    <div class="seg" id="rMode"><button data-m="car" aria-pressed="${route.mode === 'car'}">🚗 Autem + pěšky</button><button data-m="walk" aria-pressed="${route.mode === 'walk'}">🚶 Jen pěšky</button></div>
    <div style="margin-top:10px">${body}</div>
@@ -1831,7 +1831,7 @@ function renderWx() {
   const rows = h.filter(r => r[0] > now - 36e5).filter((r, i) => i % 2 === 0).slice(0, 20);
   const tbl = rows.length ? `<div class="wxtab">${rows.map(r => `<div><small class="dl">${new Date(r[0]).getHours() < 2 || r === rows[0] ? dayLbl(r[0]) : '&nbsp;'}</small><small>${hhmm(r[0])}</small>${arr(r[1])}<b>${Math.round(r[2])}</b><small>${Math.round(r[3])}°</small><small>${r[5] > 0.1 ? '☂' : r[4] > 70 ? '☁' : r[4] > 30 ? '⛅' : '☀'}</small><small>${moonLight(r[0], r[4], ll) > 0.01 ? '🌙 ' + Math.round(moonLight(r[0], r[4], ll) * 100) : '&nbsp;'}</small></div>`).join('')}</div>` : '';
   const fNow = windFc ? fcSpan(now, now + 6 * 36e5, ll) : null;
-  el.innerHTML = `<header style="background:#22344f"><h2>Myslivecké počasí</h2><p></p><button class="x" aria-label="Zavřít">×</button></header>
+  el.innerHTML = `<header style="--hc:#22344f"><h2>Myslivecké počasí</h2><p></p><button class="x" aria-label="Zavřít">×</button></header>
   <div class="body">
    <div class="acts" style="margin:0 0 10px"><button class="btn acc" id="wxWind">${L.vitr ? 'Skrýt vítr na mapě' : 'Ukázat vítr na mapě'}</button></div>
    ${cards ? `<h3 class="wxt">Nejbližší čekané</h3>${cards}` : '<p class="note">Předpověď zatím není k dispozici – načte se při další aktualizaci.</p>'}
@@ -2305,7 +2305,7 @@ function renderDetail() {
   if (editing) return renderForm();
   const t = TYPES[d.typ] || TYPES.jine, ll = toWGS(d.loc.x, d.loc.y), alt = hAt(d.loc.x, d.loc.y), por = cAt(d.loc.x, d.loc.y);
   const el = $('#detail');
-  el.innerHTML = `<header style="background:${t.c}"><h2></h2><p>${esc(t.n)} · ${Math.round(alt)} m n. m.</p><button class="x" aria-label="Zavřít">×</button></header>
+  el.innerHTML = `<header style="--hc:${t.c}"><h2></h2><p>${esc(t.n)} · ${Math.round(alt)} m n. m.</p><button class="x" aria-label="Zavřít">×</button></header>
   <div class="body">
    <dl class="kv">
     <dt>Stav</dt><dd>${esc(STATES[d.stav] || 'neuveden')}</dd>
@@ -2405,7 +2405,7 @@ function alertMsg(e) {
 function renderForm() {
   const f = editing, el = $('#detail'), isNew = !f._id && !selected;
   const t = TYPES[f.typ] || TYPES.jine;
-  el.innerHTML = `<header style="background:${t.c}"><h2>${isNew ? 'Nové zařízení' : 'Upravit'}</h2><p>${esc(fmtLL(toWGS(f._x, f._y)))}</p><button class="x" aria-label="Zavřít">×</button></header>
+  el.innerHTML = `<header style="--hc:${t.c}"><h2>${isNew ? 'Nové zařízení' : 'Upravit'}</h2><p>${esc(fmtLL(toWGS(f._x, f._y)))}</p><button class="x" aria-label="Zavřít">×</button></header>
   <form class="body" id="frm">
    <label class="f">Typ<select id="fTyp">${Object.entries(TYPES).map(([k, v]) => `<option value="${k}" ${k === f.typ ? 'selected' : ''}>${v.n}</option>`).join('')}</select></label>
    <label class="f">Název<input type="text" id="fNaz" maxlength="80" placeholder="např. Kazatelna U Černého kříže"></label>
@@ -2509,10 +2509,10 @@ function startMode(m, arg) {
   if (m === 'barrier') { txt.textContent = 'Klikni na cestu, kde je závora nebo neprůjezdný úsek.'; add('Hotovo', endMode); }
   if (m === 'measure') { draftPoly = { kind: 'measure', pts: [] }; txt.textContent = 'Klikej body trasy.'; add('Zpět', undoPt); add('Hotovo', endMode, true); }
   if (m === 'boundary') { draftPoly = { kind: 'boundary', pts: boundary ? boundary.map(p => [...p]) : [] }; txt.textContent = 'Klikej body hranice po obvodu.'; add('Zpět', undoPt); add('Uložit', saveBoundary, true); add('Zrušit', endMode); }
-  hint.classList.add('on'); if (isMobile) closeSheet();
+  hint.classList.add('on'); document.body.classList.add('hinton'); if (isMobile) closeSheet();
   measureText(); compose();
 }
-function endMode() { mode = null; draftPoly = null; $('#hint').classList.remove('on'); compose(); }
+function endMode() { mode = null; draftPoly = null; $('#hint').classList.remove('on'); document.body.classList.remove('hinton'); compose(); }
 function undoPt() { draftPoly?.pts.pop(); measureText(); compose(); }
 function measureText() {
   if (!draftPoly) return;
@@ -2738,16 +2738,31 @@ for (const b of document.querySelectorAll('#tabs button')) b.onclick = () => sho
 function showPane(id) {
   for (const b of document.querySelectorAll('#tabs button')) b.setAttribute('aria-selected', b.dataset.p === id);
   for (const p of document.querySelectorAll('.pane')) p.classList.toggle('on', p.id === id);
+  $('#stitle').textContent = $('#tabs button[data-p="' + id + '"]')?.textContent || '';
   if (id === 'p-lex') renderLex();
+  navState();
+}
+function navState() {
+  const open = $('#side').classList.contains('open');
+  document.body.classList.toggle('sopen', open && narrow());
+  for (const b of document.querySelectorAll('#mnav button[data-p]')) b.setAttribute('aria-current', open && $('#' + b.dataset.p).classList.contains('on'));
 }
 for (const b of document.querySelectorAll('#mnav button[data-p]')) b.onclick = () => {
   const s = $('#side'), open = s.classList.contains('open') && $('#' + b.dataset.p).classList.contains('on');
-  showPane(b.dataset.p); s.classList.toggle('open', !open);
-  if (!open) detailOn(false);
+  s.classList.toggle('open', !open); showPane(b.dataset.p);
+  if (!open) { detailOn(false); $('#' + b.dataset.p).scrollTop = 0; }
 };
-function closeSheet() { $('#side').classList.remove('open'); }
+function closeSheet() { $('#side').classList.remove('open'); navState(); }
+$('#sClose').onclick = closeSheet;
+{ // list se dá stáhnout dolů prstem
+  const sd = $('#side'), hd = $('#shead'); let y0 = null, dy = 0;
+  hd.addEventListener('pointerdown', e => { if (!narrow() || e.target.closest('button')) return; y0 = e.clientY; dy = 0; sd.classList.add('drag'); try { hd.setPointerCapture(e.pointerId); } catch {} });
+  hd.addEventListener('pointermove', e => { if (y0 == null) return; dy = Math.max(0, e.clientY - y0); sd.style.transform = `translateY(${dy}px)`; });
+  const end = () => { if (y0 == null) return; y0 = null; sd.classList.remove('drag'); sd.style.transform = ''; if (dy > 70) closeSheet(); };
+  hd.addEventListener('pointerup', end); hd.addEventListener('pointercancel', end);
+}
 
-$('#layers').innerHTML = LAYERS.map(([k, n]) => `<label class="lay"><span>${n}</span><input type="checkbox" id="ly-${k}" ${L[k] ? 'checked' : ''}></label>`).join('');
+$('#layers').innerHTML = LAYERS.map(([k, n]) => `<label class="lay"><span>${n}</span><input type="checkbox" class="sw" role="switch" id="ly-${k}" ${L[k] ? 'checked' : ''}></label>`).join('');
 $('#layers').addEventListener('change', e => {
   const k = e.target.id.slice(3); L[k] = e.target.checked; store.set('layers', L);
   if (buildGroup) buildGroup.visible = L.budovy;
