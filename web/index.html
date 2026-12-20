@@ -215,7 +215,7 @@ label.chk input{width:20px;height:20px;accent-color:var(--forest2)}
  #coord{display:none}
 
  /* --- spodní lišta (tab bar) --- */
- #mnav{display:flex;position:fixed;left:0;right:0;bottom:0;height:var(--tabh);padding:6px 4px var(--sab);z-index:9;background:var(--glass);-webkit-backdrop-filter:saturate(180%) blur(20px);backdrop-filter:saturate(180%) blur(20px);border-top:.5px solid var(--gline)}
+ #mnav{display:flex;position:fixed;left:0;right:0;bottom:calc(-1 * var(--fixb,0px));height:var(--tabh);padding:6px 4px var(--sab);z-index:9;background:var(--glass);-webkit-backdrop-filter:saturate(180%) blur(20px);backdrop-filter:saturate(180%) blur(20px);border-top:.5px solid var(--gline)}
  #mnav button{flex:1;border:0;background:none;color:var(--mut);display:flex;flex-direction:column;align-items:center;justify-content:flex-start;gap:3px;padding:2px 0 0;font-size:10.5px;font-weight:600;letter-spacing:0;transition:color .15s}
  #mnav button svg{width:25px;height:28px}
  #mnav button[aria-current=true]{color:var(--tint)}
@@ -243,7 +243,8 @@ label.chk input{width:20px;height:20px;accent-color:var(--forest2)}
  #fpbar{bottom:calc(var(--sab) + 16px)}
 
  /* --- vysouvací listy --- */
- #side{position:fixed;left:0;right:0;bottom:var(--tabh);max-height:calc(100% - var(--tabh) - var(--sat) - 70px);background:var(--bg);border:0;border-radius:14px 14px 0 0;box-shadow:0 -4px 30px rgba(0,0,0,.18);transform:translateY(calc(100% + var(--tabh) + 20px));transition:transform .34s cubic-bezier(.2,.9,.25,1);z-index:8}
+ #app,#stage{bottom:calc(-1 * var(--fixb,0px))}
+ #side{position:fixed;left:0;right:0;bottom:calc(var(--tabh) - var(--fixb,0px));max-height:calc(100% - var(--tabh) - var(--sat) - 70px);background:var(--bg);border:0;border-radius:14px 14px 0 0;box-shadow:0 -4px 30px rgba(0,0,0,.18);transform:translateY(calc(100% + var(--tabh) + 20px));transition:transform .34s cubic-bezier(.2,.9,.25,1);z-index:8}
  #side.open{transform:none}
  #side.drag{transition:none}
  #shead{display:flex;align-items:center;justify-content:space-between;padding:16px 16px 8px;touch-action:none;user-select:none;-webkit-user-select:none;position:relative;flex:none}
@@ -321,6 +322,12 @@ label.chk input{width:20px;height:20px;accent-color:var(--forest2)}
  body.dopen #hud,body.dopen #windChip{display:none!important}
  body.sopen #hud,body.sopen #windChip{display:none!important}
  body.fpon #fpbar{bottom:calc(var(--sab) + 16px)}
+ #drvbar{top:calc(var(--sat) + 8px);max-width:calc(100% - 16px);padding:8px;gap:6px;border-radius:18px;background:rgba(20,32,25,.84);-webkit-backdrop-filter:blur(16px);backdrop-filter:blur(16px)}
+ #drvbar .btn{min-height:38px;padding:0 12px;border-radius:12px;font-size:14px;background:rgba(255,255,255,.16);color:#fff}
+ #drvbar #dvX{background:#ff3b30;color:#fff;order:-1}
+ #drvbar .spd{order:-2}
+ #drvmsg{top:calc(var(--sat) + 120px)}
+ #drvpad{bottom:calc(var(--sab) + 18px)}
  #modal .box{border-radius:16px}
 }
 @media (max-width:760px) and (prefers-color-scheme:dark){:root:not([data-theme=light]) #mtitle{color:#f2f2f7}}
@@ -449,7 +456,7 @@ body.drvon #windChip,body.drvon #hud,body.drvon #mnav,body.drvon #mtitle,body.dr
   <div id="fpbar"><button class="btn" id="fpL" aria-label="Otočit doleva">⟲</button><button class="btn" id="fpZ">Dalekohled</button><button class="btn" id="fpR" aria-label="Otočit doprava">⟳</button><button class="btn" id="fpX">Zpět na mapu</button></div>
   <button id="windChip" hidden></button>
   <section id="detail" aria-live="polite"></section>
-  <div id="drvbar"><div class="spd"><b id="dvSpd">0 km/h</b><small id="dvInfo"></small></div><button class="btn small" id="dvAuto">▶ Po trase</button><button class="btn small" id="dvWarp">×1</button><button class="btn small" id="dvCam">Z kabiny</button><button class="btn small" id="dvMode">Vystoupit</button><button class="btn small" id="dvX">Konec</button></div>
+  <div id="drvbar"><div class="spd"><b id="dvSpd">0 km/h</b><small id="dvInfo"></small></div><button class="btn small" id="dvAuto">▶ Po trase</button><button class="btn small" id="dvWarp">×1</button><button class="btn small" id="dvCam">Z kabiny</button><button class="btn small" id="dvMode">Vystoupit</button><button class="btn small" id="dvX" aria-label="Ukončit jízdu">✕ Konec</button></div>
   <div id="drvmsg" role="status"></div>
   <div id="dvHelp"></div>
   <div id="drvpad"><div><button data-k="lt" aria-label="Doleva">◀</button><button data-k="rt" aria-label="Doprava">▶</button></div><div><button data-k="dn" id="padDn">Brzda</button><button data-k="up" id="padUp">Plyn</button></div></div>
@@ -460,6 +467,17 @@ body.drvon #windChip,body.drvon #hud,body.drvon #mnav,body.drvon #mtitle,body.dr
 
 <script src="https://cdn.jsdelivr.net/npm/proj4@2.9.2/dist/proj4.js"></script>
 <script type="module" src="app.js"></script>
-<script>if (!window.claude && 'serviceWorker' in navigator && location.protocol === 'https:') navigator.serviceWorker.register('sw.js').catch(() => {});</script>
+<script>
+// iPhone z plochy: obraz sahá pod horní lištu, ale výška okna je o ni kratší – dorovnat spodek
+(function () {
+  const fix = () => {
+    const st = navigator.standalone || matchMedia('(display-mode: standalone)').matches;
+    const full = innerHeight > innerWidth ? Math.max(screen.width, screen.height) : Math.min(screen.width, screen.height);
+    const g = st ? full - innerHeight : 0;
+    document.documentElement.style.setProperty('--fixb', (g > 0 && g < 120 ? g : 0) + 'px');
+  };
+  fix(); addEventListener('resize', fix); addEventListener('orientationchange', () => setTimeout(fix, 300));
+})();
+if (!window.claude && 'serviceWorker' in navigator && location.protocol === 'https:') navigator.serviceWorker.register('sw.js').catch(() => {});</script>
 </body>
 </html>
