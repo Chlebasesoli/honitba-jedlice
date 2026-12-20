@@ -39,7 +39,7 @@ jobs:
           TITLE="ihonitba-mcp-OAUTH_KV"
           ID=$(npx wrangler kv namespace list | node scripts/kv-id.mjs "$TITLE")
           if [ -z "$ID" ]; then
-            npx wrangler kv namespace create OAUTH_KV
+            npx wrangler kv namespace create "$TITLE"
             ID=$(npx wrangler kv namespace list | node scripts/kv-id.mjs "$TITLE")
           fi
           test -n "$ID"
