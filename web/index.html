@@ -485,7 +485,10 @@ body.drvon #windChip,body.drvon #hud,body.drvon #mnav,body.drvon #mtitle,body.dr
     R.setProperty('--satfix', (ok && sat < 1 ? g : 0) + 'px');
     window.__disp = { st, full, ih: innerHeight, ph: Math.round(ph), sat, sab, g };
   };
-  fix(); addEventListener('resize', fix); addEventListener('orientationchange', () => setTimeout(fix, 400)); setTimeout(fix, 1000);
+  // pruh pod hranou obrazu: při jízdě a pohledu z místa tmavý, jinak jako spodní lišta
+  const strip = () => { const d = document.body.classList.contains('drvon') || document.body.classList.contains('fpon'); const c = d ? '#1d2a20' : ''; document.documentElement.style.background = c; document.body.style.background = c; };
+  new MutationObserver(strip).observe(document.body, { attributes: true, attributeFilter: ['class'] });
+    fix(); addEventListener('resize', fix); addEventListener('orientationchange', () => setTimeout(fix, 400)); setTimeout(fix, 1000);
 })();
 if (!window.claude && 'serviceWorker' in navigator && location.protocol === 'https:') navigator.serviceWorker.register('sw.js').catch(() => {});</script>
 </body>
