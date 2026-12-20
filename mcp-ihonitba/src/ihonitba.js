@@ -98,33 +98,54 @@ async function refreshTokens(apiBase, refresh) {
   return body;
 }
 
+const b64 = (u8) => btoa(String.fromCharCode(...u8));
+const unb64 = (s) => Uint8Array.from(atob(s), (c) => c.charCodeAt(0));
+
+async function aesKey(encKey) {
+  return crypto.subtle.importKey('raw', unb64(encKey), 'AES-GCM', false, ['encrypt', 'decrypt']);
+}
+async function seal(encKey, obj) {
+  const iv = crypto.getRandomValues(new Uint8Array(12));
+  const ct = await crypto.subtle.encrypt({ name: 'AES-GCM', iv }, await aesKey(encKey), new TextEncoder().encode(JSON.stringify(obj)));
+  return JSON.stringify({ v: 1, iv: b64(iv), ct: b64(new Uint8Array(ct)) });
+}
+async function open_(encKey, text) {
+  const { iv, ct } = JSON.parse(text);
+  const pt = await crypto.subtle.decrypt({ name: 'AES-GCM', iv: unb64(iv) }, await aesKey(encKey), unb64(ct));
+  return JSON.parse(new TextDecoder().decode(pt));
+}
+
 /**
- * Klient pro jednoho přihlášeného uživatele. Tokeny drží v KV pod klíčem ih:<userId>,
- * protože iHonitba při obnově vydává nový refresh token a ten se musí uložit.
+ * Klient pro jedno připojení konektoru. Aktuální tokeny iHonitby drží v KV (kvKey),
+ * zašifrované AES-GCM klíčem encKey, který je jen v zašifrovaných props OAuth grantu.
+ * iHonitba při obnově vydává nový refresh token, proto se musí ukládat.
  */
 export class IhonitbaClient {
-  constructor({ apiBase, kv, userId, initial }) {
+  constructor({ apiBase, kv, kvKey, encKey, initial }) {
     this.apiBase = apiBase;
     this.kv = kv;
-    this.userId = userId;
+    this.kvKey = kvKey;
+    this.encKey = encKey;
     this.initial = initial; // {token, refresh} z doby připojení konektoru
     this.tokens = null;
   }
 
-  get kvKey() {
-    return `ih:${this.userId}`;
-  }
-
   async loadTokens() {
     if (this.tokens) return this.tokens;
-    const stored = this.kv ? await this.kv.get(this.kvKey, 'json') : null;
+    let stored = null;
+    if (this.kv && this.kvKey && this.encKey) {
+      const raw = await this.kv.get(this.kvKey);
+      if (raw) stored = await open_(this.encKey, raw).catch(() => null);
+    }
     this.tokens = stored?.token ? stored : this.initial;
     return this.tokens;
   }
 
   async saveTokens(t) {
     this.tokens = { token: t.token, refresh: t.refresh || this.tokens?.refresh };
-    if (this.kv) await this.kv.put(this.kvKey, JSON.stringify(this.tokens));
+    if (this.kv && this.kvKey && this.encKey) {
+      await this.kv.put(this.kvKey, await seal(this.encKey, this.tokens), { expirationTtl: 200 * 24 * 3600 });
+    }
   }
 
   refresh() {
@@ -161,6 +182,11 @@ export class IhonitbaClient {
   async request(method, path, { query, body, multipart = false, retried = false } = {}) {
     if (!path.startsWith('/')) path = `/${path}`;
     const url = `${this.apiBase}${path}${buildQuery(query)}`;
+    // Pojistka: požadavek s tokenem uživatele smí jít jen na API iHonitby a nikam jinam.
+    const target = new URL(url);
+    if (target.origin !== new URL(this.apiBase).origin || /(^|\/)\.\.?(\/|$)/.test(path)) {
+      throw new IhonitbaError(400, 'Neplatná cesta požadavku.');
+    }
     const headers = { Accept: 'application/json', 'Accept-Language': 'cs', Authorization: await this.authHeader() };
     let payload;
     if (body !== undefined && method !== 'GET' && method !== 'DELETE') {

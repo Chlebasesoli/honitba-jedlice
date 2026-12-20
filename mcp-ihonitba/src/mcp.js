@@ -94,11 +94,14 @@ export const McpApiHandler = {
       client: new IhonitbaClient({
         apiBase,
         kv: env.OAUTH_KV,
-        userId: props.userId,
+        kvKey: props.tokenSlot,
+        encKey: props.tokenKey,
         initial: { token: props.token, refresh: props.refresh },
       }),
     };
 
+    if (!props.userId) return json(rpcError(null, -32001, 'Unauthorized'), 401);
+    if (Array.isArray(payload) && payload.length > 20) return json(rpcError(null, -32600, 'Too many requests in batch'), 400);
     if (Array.isArray(payload)) {
       const out = (await Promise.all(payload.map((m) => handleMessage(m, toolCtx)))).filter(Boolean);
       return out.length ? json(out) : new Response(null, { status: 202 });

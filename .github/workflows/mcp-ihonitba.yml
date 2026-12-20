@@ -18,13 +18,14 @@ jobs:
     env:
       CLOUDFLARE_API_TOKEN: ${{ secrets.CLOUDFLARE_API_TOKEN }}
       CLOUDFLARE_ACCOUNT_ID: ${{ secrets.CLOUDFLARE_ACCOUNT_ID }}
+      ALLOWED_EMAILS: ${{ secrets.ALLOWED_EMAILS }}
       WRANGLER_SEND_METRICS: 'false'
     steps:
       - uses: actions/checkout@v4
       - name: Kontrola tajných klíčů
         run: |
-          if [ -z "$CLOUDFLARE_API_TOKEN" ] || [ -z "$CLOUDFLARE_ACCOUNT_ID" ]; then
-            echo "::error::Chybí secrets CLOUDFLARE_API_TOKEN a CLOUDFLARE_ACCOUNT_ID (viz mcp-ihonitba/README.md)."
+          if [ -z "$CLOUDFLARE_API_TOKEN" ] || [ -z "$CLOUDFLARE_ACCOUNT_ID" ] || [ -z "$ALLOWED_EMAILS" ]; then
+            echo "::error::Chybí secrets CLOUDFLARE_API_TOKEN, CLOUDFLARE_ACCOUNT_ID nebo ALLOWED_EMAILS (viz mcp-ihonitba/README.md)."
             exit 1
           fi
       - uses: actions/setup-node@v4
@@ -45,3 +46,5 @@ jobs:
           sed -i "s/00000000000000000000000000000000/$ID/" wrangler.jsonc
       - name: Nasazení
         run: npx wrangler deploy
+      - name: Povolené e-maily (tajný klíč, do logu se nevypisuje)
+        run: printf '%s' "$ALLOWED_EMAILS" | npx wrangler secret put ALLOWED_EMAILS

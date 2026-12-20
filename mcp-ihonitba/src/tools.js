@@ -159,10 +159,18 @@ const API_HELP = [
   '(typ string|number|date|boolean|array; op eq, ne, gt, gte, lt, lte, in, nin, regex; víc podmínek na jedno pole jako pole hodnot).',
 ].join(' ');
 
+/** Id vkládané do cesty: jen bezpečné znaky. */
+function safeId(id) {
+  const v = String(id ?? '');
+  if (!/^[A-Za-z0-9_-]{1,64}$/.test(v)) throw new IhonitbaError(400, `Neplatné id: ${v.slice(0, 40)}`);
+  return v;
+}
+
 async function apiPath(ctx, a) {
   let path = String(a.cesta || '').trim();
   if (!path.startsWith('/')) path = `/${path}`;
-  if (/^\/\//.test(path) || /^https?:/i.test(a.cesta || '') || path.includes('..') || path.includes('?')) {
+  // Jen obyčejná cesta na api.ihonitba.cz: písmena, číslice, -, _, /, tečka a {honitba}; žádné "..", "//", %, ? ani \.
+  if (!/^\/[A-Za-z0-9_\-/.{}]*$/.test(path) || path.includes('..') || path.includes('//')) {
     throw new IhonitbaError(400, 'Cesta musí být relativní bez parametrů, např. /chases/{honitba}/catches; parametry patří do query.');
   }
   if (path.includes('{honitba}')) path = path.replaceAll('{honitba}', await chaseId(ctx, a.honitba));
@@ -531,7 +539,7 @@ export const tools = [
     annotations: DESTRUCTIVE,
     async run(ctx, a) {
       const cid = await chaseId(ctx, a.honitba);
-      await ctx.client.request('DELETE', `/chases/${cid}/reservations/${a.rezervace_id}`);
+      await ctx.client.request('DELETE', `/chases/${cid}/reservations/${safeId(a.rezervace_id)}`);
       return { smazano: true };
     },
   },

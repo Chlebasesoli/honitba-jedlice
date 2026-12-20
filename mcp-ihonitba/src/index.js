@@ -1,7 +1,7 @@
 // Vstupní bod Workeru: OAuth server (přihlášení účtem iHonitby) + MCP endpoint /mcp.
 import { OAuthProvider, AuthorizationError, CimdFetchError } from '@cloudflare/workers-oauth-provider';
 import { McpApiHandler } from './mcp.js';
-import { login, IhonitbaError } from './ihonitba.js';
+import { login, IhonitbaError, IhonitbaClient } from './ihonitba.js';
 
 const SCOPE = 'ihonitba';
 
@@ -11,6 +11,11 @@ function page(title, inner, headers = new Headers(), status = 200) {
   headers.set('Content-Type', 'text/html; charset=utf-8');
   headers.set('Cache-Control', 'no-store');
   headers.set('X-Frame-Options', 'DENY');
+  // form-action musí pustit i přesměrování zpět do Clauda po odeslání formuláře.
+  const formTargets = [...new Set(allRedirects(envRef).map((u) => new URL(u).origin))].join(' ');
+  headers.set('Content-Security-Policy', `default-src 'none'; style-src 'unsafe-inline'; form-action 'self' ${formTargets}; frame-ancestors 'none'; base-uri 'none'`);
+  headers.set('Referrer-Policy', 'no-referrer');
+  headers.set('X-Content-Type-Options', 'nosniff');
   const html = `<!doctype html>
 <html lang="cs"><head><meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1">
@@ -56,12 +61,52 @@ ${error ? `<p class="err">${escape(error)}</p>` : ''}
 </form>`;
 }
 
+// Kdo se smí připojit. Prázdné = nikdo (konektor je zavřený), "*" = kdokoli s účtem v iHonitbě.
 function allowed(env, email) {
   const list = String(env.ALLOWED_EMAILS || '')
     .split(/[,;\s]+/)
     .map((s) => s.trim().toLowerCase())
     .filter(Boolean);
-  return !list.length || list.includes(String(email).trim().toLowerCase());
+  if (list.includes('*')) return true;
+  return list.includes(String(email).trim().toLowerCase());
+}
+
+// Kam smí jít přihlašovací kód: jen zpět do Clauda. Jinak by šlo podvrhnout
+// odkaz na přihlášení, po kterém by přístup k iHonitbě dostal útočník.
+const DEFAULT_REDIRECTS = ['https://claude.ai/api/mcp/auth_callback', 'https://claude.com/api/mcp/auth_callback'];
+function allRedirects(env) {
+  const extra = String(env?.ALLOWED_REDIRECTS || '')
+    .split(/[,\s]+/)
+    .map((s) => s.trim())
+    .filter((s) => /^https:\/\/[^/]+\//.test(s));
+  return [...DEFAULT_REDIRECTS, ...extra];
+}
+function redirectAllowed(env, uri) {
+  return allRedirects(env).includes(String(uri));
+}
+
+// Omezení počtu neúspěšných přihlášení (proti zkoušení hesel přes tuto stránku).
+const RL_WINDOW = 15 * 60;
+const RL_PER_EMAIL = 5;
+const RL_PER_IP = 20;
+async function rateKeys(request, email) {
+  const ip = request.headers.get('CF-Connecting-IP') || 'unknown';
+  return [`rl:ip:${await sha(ip)}`, `rl:em:${await sha(String(email).toLowerCase())}`];
+}
+async function isLimited(env, request, email) {
+  const [ipKey, emKey] = await rateKeys(request, email);
+  const [ip, em] = await Promise.all([env.OAUTH_KV.get(ipKey), env.OAUTH_KV.get(emKey)]);
+  return Number(ip || 0) >= RL_PER_IP || Number(em || 0) >= RL_PER_EMAIL;
+}
+async function recordFailure(env, request, email) {
+  for (const key of await rateKeys(request, email)) {
+    const n = Number((await env.OAUTH_KV.get(key)) || 0) + 1;
+    await env.OAUTH_KV.put(key, String(n), { expirationTtl: RL_WINDOW });
+  }
+}
+
+function randomKey() {
+  return btoa(String.fromCharCode(...crypto.getRandomValues(new Uint8Array(32))));
 }
 
 async function sha(s) {
@@ -75,6 +120,10 @@ async function authorize(request, env) {
     if (request.method === 'GET') {
       const authReq = await oauth.parseAuthRequest(request);
       const details = await oauth.describeConsent(authReq);
+      if (!redirectAllowed(env, details.redirectUri)) {
+        console.warn('rejected redirect', details.redirectHost);
+        return page('Nepovoleno', '<h1>Tuto aplikaci nelze připojit</h1><p>Konektor iHonitba lze připojit jen z Clauda (claude.ai).</p>', new Headers(), 403);
+      }
       const consent = await oauth.beginConsent(authReq);
       // Pro případ špatného hesla si poznamenáme, co stránka ukazuje (handle se tím nespotřebuje).
       await env.OAUTH_KV.put(`consentview:${await sha(consent.handle)}`, JSON.stringify(details), { expirationTtl: 900 });
@@ -97,14 +146,24 @@ async function authorize(request, env) {
           : page('Vypršelo', '<h1>Stránka vypršela</h1><p>Spusť připojení konektoru v Claudovi znovu.</p>', new Headers(), 400);
 
       if (!email || !password) return again('Vyplň e-mail i heslo.');
-      if (!allowed(env, email)) return again('Tento účet nemá k tomuto konektoru povolený přístup.', 403);
+      if (email.length > 254 || password.length > 256) return again('E-mail nebo heslo nesedí, nebo tento účet nemá ke konektoru přístup.');
+      if (await isLimited(env, request, email)) {
+        return again('Příliš mnoho neúspěšných pokusů. Zkus to znovu za 15 minut.', 429);
+      }
+      // Nepovolený e-mail dostane stejnou odpověď jako špatné heslo a do iHonitby se vůbec neposílá.
+      const BAD = 'E-mail nebo heslo nesedí, nebo tento účet nemá ke konektoru přístup.';
+      if (!allowed(env, email)) {
+        await recordFailure(env, request, email);
+        return again(BAD, 403);
+      }
 
       let auth;
       try {
         auth = await login(env.IHONITBA_API || 'https://api.ihonitba.cz', email, password);
       } catch (e) {
         if (e instanceof IhonitbaError && (e.status === 400 || e.status === 401 || e.status === 403)) {
-          return again('E-mail nebo heslo do iHonitby nesedí.');
+          await recordFailure(env, request, email);
+          return again(BAD);
         }
         console.error('login failed', e?.status, e?.message);
         return again('iHonitba teď nepřihlásila, zkus to za chvíli znovu.', 502);
@@ -114,15 +173,21 @@ async function authorize(request, env) {
       const userId = String(user._id || user.id || email.toLowerCase());
       const approved = await oauth.approveConsent(request, handle, { scope: [SCOPE] });
       await env.OAUTH_KV.delete(`consentview:${await sha(handle)}`);
-      // Aktuální tokeny iHonitby, při obnově se tu přepisují (refresh token se mění).
-      await env.OAUTH_KV.put(`ih:${userId}`, JSON.stringify({ token: auth.token, refresh: auth.refresh }));
+      if (!redirectAllowed(env, approved.request.redirectUri)) {
+        return page('Nepovoleno', '<h1>Tuto aplikaci nelze připojit</h1>', new Headers(), 403);
+      }
+      // Tokeny iHonitby se při obnově mění, proto leží v KV. Jsou zašifrované klíčem,
+      // který je jen v zašifrovaných props tohoto připojení: bez platného tokenu Clauda je nikdo nepřečte.
+      const tokenSlot = `ih:${userId}:${crypto.randomUUID()}`;
+      const tokenKey = randomKey();
+      await new IhonitbaClient({ kv: env.OAUTH_KV, kvKey: tokenSlot, encKey: tokenKey }).saveTokens(auth);
 
       const { redirectTo } = await oauth.completeAuthorization({
         request: approved.request,
         userId,
         metadata: { email, label: user.name || email },
         scope: approved.request.scope?.length ? approved.request.scope : [SCOPE],
-        props: { userId, email, token: auth.token, refresh: auth.refresh },
+        props: { userId, email, tokenSlot, tokenKey, token: auth.token, refresh: auth.refresh },
       });
       approved.headers.set('Location', redirectTo);
       return new Response(null, { status: 302, headers: approved.headers });
@@ -168,6 +233,12 @@ function providerFor(origin) {
         clientRegistrationEndpoint: '/register',
         scopesSupported: [SCOPE],
         clientIdMetadataDocumentEnabled: true,
+        clientRegistrationCallback: ({ clientMetadata }) => {
+          const uris = Array.isArray(clientMetadata.redirect_uris) ? clientMetadata.redirect_uris : [];
+          if (!uris.length || !uris.every((u) => redirectAllowed(envRef, u))) {
+            return { code: 'invalid_redirect_uri', description: 'Only Claude redirect URIs are allowed.', status: 400 };
+          }
+        },
         resourceMetadata: { resource: `${origin}/mcp`, authorization_servers: [origin], resource_name: 'iHonitba' },
         accessTokenTTL: 3600,
         refreshTokenTTL: 180 * 24 * 3600,
@@ -178,8 +249,10 @@ function providerFor(origin) {
   return providers.get(origin);
 }
 
+let envRef = {};
 export default {
   fetch(request, env, ctx) {
+    envRef = env;
     const origin = (env.PUBLIC_URL || new URL(request.url).origin).replace(/\/+$/, '');
     return providerFor(origin).fetch(request, env, ctx);
   },

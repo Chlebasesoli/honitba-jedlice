@@ -12,8 +12,10 @@
   ],
   "vars": {
     "IHONITBA_API": "https://api.ihonitba.cz",
-    // Čárkami oddělené e-maily, které se smí připojit. Prázdné = kdokoli s účtem v iHonitbě (vidí jen svá data).
-    "ALLOWED_EMAILS": "",
+    // Povolené e-maily NEJSOU tady (repozitář je veřejný): nastavují se jako tajný klíč
+    // ALLOWED_EMAILS v GitHubu a Action je předá do Cloudflare. Bez něj se nikdo nepřipojí.
+    // Další povolené adresy pro návrat po přihlášení (kromě claude.ai a claude.com), oddělené čárkou.
+    "ALLOWED_REDIRECTS": "",
     // Výchozí honitba (název nebo id), když má účet víc honiteb.
     "DEFAULT_HONITBA": ""
   }
