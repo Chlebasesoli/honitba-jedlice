@@ -5,6 +5,8 @@ import { mergeGeometries } from 'three/addons/utils/BufferGeometryUtils.js';
 import { Line2 } from 'three/addons/lines/Line2.js';
 import { LineGeometry } from 'three/addons/lines/LineGeometry.js';
 import { LineMaterial } from 'three/addons/lines/LineMaterial.js';
+import { LineSegments2 } from 'three/addons/lines/LineSegments2.js';
+import { LineSegmentsGeometry } from 'three/addons/lines/LineSegmentsGeometry.js';
 
 const $ = s => document.querySelector(s);
 const esc = s => String(s ?? '').replace(/[&<>"']/g, c => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[c]));
@@ -222,6 +224,7 @@ const LAYERS = [
   ['pruseky', 'Průseky', true], ['toky', 'Potoky a vodní plochy', true], ['nazvy', 'Pomístní názvy', true],
   ['zarizeni', 'Zařízení – štítky', true], ['honitba', 'Hranice honitby', true], ['stat', 'Státní hranice', true],
   ['ku', 'Hranice katastrů', false], ['vedeni', 'Elektrické vedení', false], ['smery', 'Směry výhledu a záběru', true],
+  ['vitr', 'Vítr na mapě (proudnice)', false],
 ];
 const L = Object.assign(Object.fromEntries(LAYERS.map(([k, , d]) => [k, d])), store.get('layers', {}));
 let base = store.get('base', 'map');
@@ -1217,6 +1220,7 @@ const fmtKm = m => m < 950 ? Math.round(m / 10) * 10 + ' m' : (m / 1000).toFixed
 const fmtMin = s => s < 90 ? '1 min' : s < 3600 ? Math.round(s / 60) + ' min' : Math.floor(s / 3600) + ' h ' + Math.round(s % 3600 / 60) + ' min';
 
 function openRoute(target) {
+  wxOpen = false;
   route = { target, from: store.get('rFrom', 'silnice'), mode: store.get('rMode', 'car'), wind: store.get('rWind', true), off: store.get('rOff', true), res: null };
   if (route.from !== 'silnice') route.from = 'silnice';
   calcRoute();
@@ -1679,8 +1683,8 @@ function fcAt(ms) {
 function applyWind() {
   if (windSrc === 'auto') { const f = fcAt(windAt ?? Date.now()); wind = f ? Math.round(f.dir) : null; windSpd = f ? f.spd : null; }
   for (const x of $('#windrose').children) x.setAttribute('aria-pressed', windSrc === 'manual' && x.dataset.w !== 'off' && +x.dataset.w === wind);
-  renderWind(); compose();
-  if (route) calcRoute(false); else if (selected && !editing) renderDetail();
+  renderWind(); compose(); updateWindChip();
+  if (route) calcRoute(false); else if (wxOpen) renderWx(); else if (selected && !editing) renderDetail();
 }
 const windWord = s => s == null ? '' : s < 1 ? 'bezvětří' : s < 3 ? 'slabý' : s < 6 ? 'mírný' : s < 10 ? 'čerstvý' : 'silný';
 const fmtWind = (dir, spd) => `od ${dirOf(dir)}${spd != null ? ` · ${String(spd.toFixed(1)).replace('.', ',')} m/s (${windWord(spd)})` : ''}`;
@@ -1707,6 +1711,194 @@ function bindWindUI() {
   $('#windTime').onchange = e => { windAt = e.target.value ? +e.target.value : null; windSrc = 'auto'; applyWind(); };
   $('#windStrip').onclick = e => { const b = e.target.closest('button'); if (!b) return; windAt = +b.dataset.t === windAt ? null : +b.dataset.t; windSrc = 'auto'; applyWind(); };
   setInterval(() => { if (windSrc === 'auto' && windAt == null && windFc) applyWind(); }, 10 * 60e3);
+}
+
+// ---------- myslivecké počasí: čekané, měsíc, chování zvěře ----------
+let wxOpen = false;
+const WX_LL = () => { const c = boundary ? boundary.reduce((a, p) => [a[0] + p[0] / boundary.length, a[1] + p[1] / boundary.length], [0, 0]) : [HALF, HALF]; return toWGS(c[0], c[1]); };
+const DIRSHORT = d => dirOf(d);
+const num = (v, k = 1) => String(v.toFixed(k)).replace('.', ',');
+// světlo měsíce 0–1: osvětlená část × výška nad obzorem × (méně v oblačnosti); jen v noci
+function moonLight(ms, cloud, ll) {
+  const dt = new Date(ms);
+  if (ASTRO.sunAlt(dt, ll.lat, ll.lon) > -0.105) return 0;   // slunce výš než −6° = šero/den
+  const a = ASTRO.moonAlt(dt, ll.lat, ll.lon); if (a <= 0) return 0;
+  return ASTRO.moonIllum(dt).fraction * Math.min(1, Math.sin(a) * 2.2) * (1 - 0.85 * (cloud ?? 50) / 100);
+}
+// souhrn předpovědi v intervalu [a, b]
+function fcSpan(a, b, ll) {
+  const h = windFc?.h; if (!h) return null;
+  const rows = h.filter(r => r[0] >= a - 30 * 6e4 && r[0] <= b + 30 * 6e4); if (!rows.length) return null;
+  let vx = 0, vy = 0, sp = 0, t = 0, cl = 0, rain = 0, ml = 0;
+  for (const r of rows) { const d = r[1] * Math.PI / 180; vx += Math.sin(d) * r[2]; vy += Math.cos(d) * r[2]; sp += r[2]; t += r[3]; cl += r[4]; rain += r[5] || 0; ml += moonLight(r[0], r[4], ll); }
+  const n = rows.length, m = Math.hypot(vx, vy) / n, spd = sp / n;
+  const pAt = ms => { const r = h.reduce((p, q) => Math.abs(q[0] - ms) < Math.abs(p[0] - ms) ? q : p); return Math.abs(r[0] - ms) < 2 * 36e5 ? r[6] : null; };
+  const p1 = pAt(a), p0 = pAt(a - 6 * 36e5);
+  const before = h.filter(r => r[0] >= a - 6 * 36e5 && r[0] < a).reduce((s, r) => s + (r[5] || 0), 0);
+  return { dir: (Math.atan2(vx, vy) * 180 / Math.PI + 360) % 360, spd, steady: spd > 0.3 ? m / spd : 1, temp: t / n, cloud: cl / n, rain, ml: ml / n,
+    press: p1, ptr: p1 != null && p0 != null ? p1 - p0 : null, rainBefore: before, n };
+}
+// nejbližší čekané: večerní, noční (na černou), ranní – pro dnešek a zítřek
+function wxWindows(ll) {
+  const out = [], now = Date.now();
+  for (let k = -1; k < 3; k++) {
+    const day = new Date(); day.setHours(12, 0, 0, 0); day.setDate(day.getDate() + k);
+    const s = ASTRO.sunTimes(day, ll.lat, ll.lon), nx = new Date(day); nx.setDate(nx.getDate() + 1);
+    const s2 = ASTRO.sunTimes(nx, ll.lat, ll.lon);
+    if (!s.rise || !s.set) continue;
+    out.push({ k: 'rano', n: 'Ranní čekaná', a: +s.dawn - 30 * 6e4, b: +s.rise + 90 * 6e4, day });
+    out.push({ k: 'vecer', n: 'Večerní čekaná', a: +s.set - 90 * 6e4, b: +s.dusk + 20 * 6e4, day });
+    out.push({ k: 'noc', n: 'Noční na černou', a: +s.dusk + 20 * 6e4, b: Math.min(+s2.dawn - 30 * 6e4, +s.dusk + 6 * 36e5), day });
+  }
+  return out.filter(w => w.b > now && w.a < now + 46 * 36e5).sort((p, q) => p.a - q.a).slice(0, 4);
+}
+// hodnocení 1–5 + důvody (orientační, podle obecné myslivecké praxe)
+function wxRate(w, f, ll) {
+  let s = 3; const why = [];
+  if (f.spd < 0.7) { s -= 0.7; why.push(['-', 'bezvětří – pach stojí a stáčí se podle termiky']); }
+  else if (f.spd <= 5) { s += 0.5; why.push(['+', `mírný vítr ${num(f.spd)} m/s – pach se nese jedním směrem`]); }
+  else if (f.spd <= 8) { s -= 0.5; why.push(['-', `čerstvý vítr ${num(f.spd)} m/s – zvěř je neklidnější`]); }
+  else { s -= 1.5; why.push(['-', `silný vítr ${num(f.spd)} m/s – zvěř zalehne v hustinách`]); }
+  if (f.spd >= 0.7 && f.steady < 0.75) { s -= 0.8; why.push(['-', 'vítr se během čekané stáčí']); }
+  if (f.rain > 2) { s -= 1; why.push(['-', `déšť ${num(f.rain)} mm`]); }
+  else if (f.rain > 0.2) why.push(['±', 'slabý déšť – zvěř chodí a kroky nejsou slyšet']);
+  else if (f.rainBefore > 0.5) { s += 0.5; why.push(['+', 'po dešti – zvěř vychází na louky osychat a pást se']); }
+  if (f.ptr != null && f.ptr < -2.5) { s += 0.5; why.push(['+', `tlak klesá (${num(f.ptr)} hPa za 6 h) – před frontou se zvěř víc pase`]); }
+  else if (f.ptr != null && f.ptr > 3) why.push(['±', `tlak stoupá (+${num(f.ptr)} hPa) – po přechodu fronty bývá zvěř zprvu méně aktivní`]);
+  if (f.temp < -10) { s -= 0.5; why.push(['-', `mráz ${Math.round(f.temp)} °C – zvěř šetří síly a chodí krátce`]); }
+  if (f.temp > 24) { s -= 0.5; why.push(['-', `horko ${Math.round(f.temp)} °C – zvěř se drží v chládku`]); }
+  if (w.k === 'noc') {
+    if (f.ml > 0.35) { s += 1; why.push(['+', 'měsíc dobře svítí – na černou je vidět']); }
+    else if (f.ml > 0.12) why.push(['±', 'měsíc svítí jen slabě nebo za mraky']);
+    else { s -= 1; why.push(['-', 'tma bez měsíce – jen s povolenou noční technikou']); }
+  } else {
+    // jasná noc před ranní čekanou / jasná noc po večerní: zvěř se pase hlavně v noci
+    const nightMid = w.k === 'rano' ? w.a - 5 * 36e5 : w.b + 4 * 36e5, r = fcAt(nightMid), mlN = moonLight(nightMid, r?.cloud, ll);
+    if (mlN > 0.4) { s -= 0.5; why.push(['-', w.k === 'rano' ? 'po jasné měsíční noci je zvěř napasená a ráno se stahuje dřív' : 'jasná měsíční noc – zvěř vychází spíš až za tmy']); }
+    else if (mlN < 0.1) { s += 0.3; why.push(['+', w.k === 'rano' ? 'tmavá noc – zvěř se ráno pase déle' : 'tmavá noc – zvěř vychází už za soumraku']); }
+  }
+  return { s: Math.max(1, Math.min(5, Math.round(s * 2) / 2)), why };
+}
+const RATEW = s => s >= 4.5 ? 'výborné' : s >= 3.5 ? 'dobré' : s >= 2.5 ? 'průměrné' : 'slabé';
+function wxTips(f, ll) {
+  const tips = [], tNight = (() => { const d = new Date(); d.setHours(23, 30, 0, 0); if (Date.now() > +d + 5 * 36e5) d.setDate(d.getDate() + 1); return +d; })();
+  const r = fcAt(tNight), ml = moonLight(tNight, r?.cloud, ll), mi = ASTRO.moonIllum(new Date(tNight));
+  if (ml > 0.35) tips.push('<b>Jasný měsíc:</b> černá i jelení zvěř se pase hlavně v noci a déle. Na večerní čekanou vychází často až za tmy, ráno se stahuje dřív. Na noční čekanou na černou je to nejlepší doba – seď ve stínu, sleduj okraje luk osvětlené měsícem a počítej s tím, že je zvěř opatrnější.');
+  else if (mi.fraction < 0.25 || (r && r.cloud > 80)) tips.push('<b>Tmavá noc:</b> bez měsíce chodí zvěř na pastvu dřív, už za soumraku – večerní čekaná má větší šanci. Noční čekaná na černou je bez světla obtížná.');
+  if (f) {
+    if (f.spd < 1) tips.push('<b>Bezvětří:</b> rozhoduje termika – večer chladný vzduch a s ním pach stéká svahem dolů do údolí, ráno po východu slunce stoupá nahoru. Kazatelnu volte tak, aby pod ní (večer) nebo nad ní (ráno) nebyla místa, kam zvěř chodí.');
+    else if (f.spd > 8) tips.push('<b>Silný vítr:</b> zvěř zalehne v závětří v hustinách a málo chodí, navíc špatně slyší, a proto je plašší. Lepší jsou čekané u krytých míst v závětří.');
+    if (f.ptr != null && f.ptr < -2.5) tips.push('<b>Klesá tlak:</b> před příchodem fronty bývá zvěř neklidná a víc se pase – dobrá příležitost.');
+    if (f.rainBefore > 0.5 && f.rain < 0.3) tips.push('<b>Po dešti:</b> zvěř vychází z mokrého lesa na louky a paseky osychat a pást se.');
+    if (f.temp < -5) tips.push('<b>Mráz:</b> zvěř šetří síly, chodí kratší dobu a často za tepla kolem poledne. Na sněhu se dobře obeznávají stopy.');
+    if (f.temp > 22) tips.push('<b>Teplo:</b> zvěř se drží v chládku a u vody, aktivní je hlavně za šera a v noci.');
+  }
+  tips.push('Šoulačka: nejlépe za slabého deště nebo po něm, kdy jsou kroky tiché – vždy proti větru.');
+  return tips;
+}
+function openWx() {
+  if (route) { route = null; drawRoute(); }
+  selected = null; editing = null; viewshed = null; wxOpen = true;
+  renderWx(); detailOn(true); if (narrow()) setSheet('half'); compose(); dirty = true;
+}
+function renderWx() {
+  const el = $('#detail'), ll = WX_LL(), now = Date.now(), f = fcAt(now);
+  const arr = d => `<span class="warr sm" style="transform:rotate(${(d + 180).toFixed(0)}deg)">↑</span>`;
+  const h = windFc?.h || [];
+  const pNow = h.length ? h.reduce((p, q) => Math.abs(q[0] - now) < Math.abs(p[0] - now) ? q : p) : null;
+  const p3 = h.find(r => Math.abs(r[0] - (now + 3 * 36e5)) < 36e5);
+  const ptr = pNow?.[6] && p3?.[6] ? p3[6] - pNow[6] : null;
+  const sum = f ? `Vítr od ${DIRNAME[dirOf(f.dir)]} ${num(f.spd)} m/s · ${Math.round(f.temp)} °C${pNow?.[6] ? ` · ${Math.round(pNow[6])} hPa${ptr != null ? (ptr < -1 ? ' ↘' : ptr > 1 ? ' ↗' : ' →') : ''}` : ''}` : 'Předpověď zatím není k dispozici';
+  let cards = '';
+  if (windFc) for (const w of wxWindows(ll)) {
+    const fs = fcSpan(w.a, w.b, ll); if (!fs) continue;
+    const r = wxRate(w, fs, ll), stars = '★'.repeat(Math.floor(r.s)) + (r.s % 1 ? '½' : '') ;
+    cards += `<div class="wxc r${Math.round(r.s)}"><div class="wxh"><b>${w.n}</b><span>${dayLbl(w.a)} ${hhmm(w.a)}–${hhmm(w.b)}</span></div>
+     <div class="wxm">${arr(fs.dir)}<span>od ${dirOf(fs.dir)} ${num(fs.spd)} m/s · ${Math.round(fs.temp)} °C · ☁ ${Math.round(fs.cloud)} %${fs.rain > 0.1 ? ` · ☂ ${num(fs.rain)} mm` : ''}${w.k === 'noc' ? ` · 🌙 ${Math.round(fs.ml * 100)} %` : ''}</span></div>
+     <div class="wxr"><span class="st">${stars}</span> ${RATEW(r.s)}</div>
+     <ul>${r.why.map(([k, t]) => `<li class="${k === '+' ? 'p' : k === '-' ? 'm' : 'z'}">${esc(t)}</li>`).join('')}</ul></div>`;
+  }
+  // měsíc dnes v noci
+  const d0 = new Date(); d0.setHours(0, 0, 0, 0); const mt = ASTRO.moonTimes(d0, ll.lat, ll.lon), d1 = new Date(+d0 + 864e5), mt1 = ASTRO.moonTimes(d1, ll.lat, ll.lon);
+  const mi = ASTRO.moonIllum(new Date(+d0 + 22 * 36e5)), st = ASTRO.sunTimes(new Date(+d0 + 12 * 36e5), ll.lat, ll.lon);
+  let bars = '';
+  for (let t = +st.set; t <= +st.set + 15 * 36e5; t += 36e5) { const r = fcAt(t), v = moonLight(t, r?.cloud, ll); bars += `<i title="${hhmm(t)}: ${Math.round(v * 100)} %" style="height:${Math.max(2, Math.round(v * 34))}px"></i>`; }
+  const moon = `<div class="wxmoon"><div><b>${Math.round(mi.fraction * 100)} %</b> · ${moonName(mi.phase)}<br><small>východ ${hm(mt.rise || mt1.rise)} · západ ${hm(mt.set || mt1.set)} · soumrak ${hm(st.dusk)}</small></div>
+    <div class="mbars" aria-label="Světlo měsíce po hodinách od západu slunce">${bars}</div><small class="note">Světlo měsíce po hodinách od západu slunce do rána (se započtením oblačnosti).</small></div>`;
+  // hodinový pruh
+  const rows = h.filter(r => r[0] > now - 36e5).filter((r, i) => i % 2 === 0).slice(0, 20);
+  const tbl = rows.length ? `<div class="wxtab">${rows.map(r => `<div><small class="dl">${new Date(r[0]).getHours() < 2 || r === rows[0] ? dayLbl(r[0]) : '&nbsp;'}</small><small>${hhmm(r[0])}</small>${arr(r[1])}<b>${Math.round(r[2])}</b><small>${Math.round(r[3])}°</small><small>${r[5] > 0.1 ? '☂' : r[4] > 70 ? '☁' : r[4] > 30 ? '⛅' : '☀'}</small><small>${moonLight(r[0], r[4], ll) > 0.01 ? '🌙 ' + Math.round(moonLight(r[0], r[4], ll) * 100) : '&nbsp;'}</small></div>`).join('')}</div>` : '';
+  const fNow = windFc ? fcSpan(now, now + 6 * 36e5, ll) : null;
+  el.innerHTML = `<header style="background:#22344f"><h2>Myslivecké počasí</h2><p></p><button class="x" aria-label="Zavřít">×</button></header>
+  <div class="body">
+   <div class="acts" style="margin:0 0 10px"><button class="btn acc" id="wxWind">${L.vitr ? 'Skrýt vítr na mapě' : 'Ukázat vítr na mapě'}</button></div>
+   ${cards ? `<h3 class="wxt">Nejbližší čekané</h3>${cards}` : '<p class="note">Předpověď zatím není k dispozici – načte se při další aktualizaci.</p>'}
+   <h3 class="wxt">Měsíc dnes v noci</h3>${moon}
+   ${tbl ? `<h3 class="wxt">Po hodinách</h3>${tbl}<p class="note">Šipka ukazuje, kam vítr fouká, číslo je rychlost v m/s. 🌙 = kolik světla dává měsíc.</p>` : ''}
+   <h3 class="wxt">Co dělá zvěř</h3><ul class="wxtips">${wxTips(fNow, ll).map(t => `<li>${t}</li>`).join('')}</ul>
+   <p class="note">Hodnocení je orientační podle obecné myslivecké praxe. Předpověď ${esc(windFc?.zdroj || 'MET Norway (yr.no)')} pro střed honitby${windFc?.upd ? `, aktualizováno ${dayLbl(Date.parse(windFc.upd))} ${hhmm(Date.parse(windFc.upd))}` : ''}.</p>
+  </div>`;
+  el.querySelector('header p').textContent = sum;
+  el.querySelector('.x').onclick = closeDetail;
+  el.querySelector('#wxWind').onclick = () => { setWindLayer(!L.vitr); if (L.vitr && narrow()) setSheet('peek'); renderWx(); };
+}
+
+// ---------- vítr na mapě: proudnice nad terénem ----------
+let windFx = null;
+function setWindLayer(v) {
+  L.vitr = v; store.set('layers', L);
+  const cb = $('#ly-vitr'); if (cb) cb.checked = v;
+  $('#windBtn')?.setAttribute('aria-pressed', v);
+  if (!v && windFx) windFx.obj.visible = false;
+  updateWindChip(); dirty = true;
+}
+function updateWindChip() {
+  const c = $('#windChip'); if (!c) return;
+  const on = L.vitr && !drv.on;
+  c.hidden = !on;
+  if (!on) return;
+  c.innerHTML = wind == null ? 'Vítr: neznám směr' : `<span class="warr sm" style="transform:rotate(${(wind + 180).toFixed(0)}deg)">↑</span> od ${dirOf(wind)}${windSpd != null ? ' · ' + num(windSpd) + ' m/s' : ''}${windSrc === 'manual' ? ' · ručně' : windAt ? ' · ' + dayLbl(windAt) + ' ' + hhmm(windAt) : ' · teď'}`;
+}
+function buildWindFx() {
+  const N = LQ ? 260 : 520;
+  const geo = new LineSegmentsGeometry(); geo.setPositions(new Float32Array(N * 18));
+  const mat = new LineMaterial({ color: 0xffffff, linewidth: LQ ? 2.2 : 2.6, transparent: true, opacity: 0.8, depthTest: true });
+  lineMats.push(mat);
+  const obj = new LineSegments2(geo, mat); obj.frustumCulled = false; obj.renderOrder = 8; obj.raycast = () => { }; scene.add(obj);
+  const P = Array.from({ length: N }, () => ({ x: 0, y: 0, age: 0, life: 1, j: 0 }));
+  windFx = { obj, geo, P, N, pos: new Float32Array(N * 18), t: 0, R: 0 };
+}
+function respawnP(p, cx, cy, R, first) {
+  const a = Math.random() * 6.2832, r = R * Math.sqrt(Math.random());
+  p.x = Math.max(20, Math.min(SIZE - 20, cx + Math.cos(a) * r)); p.y = Math.max(20, Math.min(SIZE - 20, cy + Math.sin(a) * r));   // jen nad modelem
+  p.life = 2.5 + Math.random() * 2.5; p.age = first ? Math.random() * p.life : 0; p.j = (Math.random() - 0.5) * 0.25;
+}
+function stepWindFx(dt) {
+  if (!L.vitr || wind == null || drv.on) { if (windFx) windFx.obj.visible = false; return false; }
+  if (!windFx) buildWindFx();
+  const w = windFx; w.obj.visible = true;
+  const c = fromW(fp.on ? camera.position : controls.target);
+  const dist = fp.on ? 400 : camera.position.distanceTo(controls.target);
+  const R = Math.max(120, Math.min(3600, dist * 1.1)), first = Math.abs(R - w.R) > w.R * 0.4 || Math.hypot(c.x - (w.cx ?? 1e9), c.y - (w.cy ?? 1e9)) > R * 0.6;
+  w.R = R; w.cx = c.x; w.cy = c.y;
+  const to = (wind + 180) * Math.PI / 180, spd = windSpd ?? 3;
+  const v = R / 9 * (0.45 + Math.min(spd, 12) / 5), len = R / 22 * (0.6 + Math.min(spd, 12) / 8), lift = fp.on ? 6 : Math.max(8, R / 60);
+  for (let i = 0; i < w.N; i++) {
+    const p = w.P[i];
+    if (first || p.age >= p.life || Math.hypot(p.x - c.x, p.y - c.y) > R * 1.15 || p.x < 0 || p.y < 0 || p.x > SIZE || p.y > SIZE) respawnP(p, c.x, c.y, R, first);
+    p.age += dt;
+    const a = to + p.j, dx = Math.sin(a), dy = Math.cos(a);
+    p.x += dx * v * dt; p.y += dy * v * dt;
+    const fade = Math.min(1, p.age / 0.6, (p.life - p.age) / 0.6), l = len * Math.max(0.05, fade);
+    const x0 = p.x - dx * l, y0 = p.y - dy * l;
+    const g0 = wy(hAt(x0, y0) + Math.max(cAt(x0, y0), 0)) + lift, g1 = wy(hAt(p.x, p.y) + Math.max(cAt(p.x, p.y), 0)) + lift;
+    // čárka + hrot šipky ve směru větru
+    const o = i * 18, hx = p.x - HALF, hz = HALF - p.y, hl = l * 0.32, set = (k, ax, ay, az, bx, by, bz) => { w.pos.set([ax, ay, az, bx, by, bz], o + k * 6); };
+    set(0, x0 - HALF, g0, HALF - y0, hx, g1, hz);
+    for (const [k, s] of [[1, 0.5], [2, -0.5]]) { const b = a + Math.PI + s; set(k, hx, g1, hz, hx + Math.sin(b) * hl, g1, hz - Math.cos(b) * hl); }
+  }
+  w.geo.setPositions(w.pos);
+  return true;
 }
 
 // ---------- příchod po větru a chůze mimo cesty ----------
@@ -1942,7 +2134,7 @@ addEventListener('claude:export', e => e.detail?.setRows?.('#list', visibleDevic
 let editing = null, logUnsub = null, logs = [];
 function select(id, fly) {
   if (route) { route = null; drawRoute(); }
-  selected = id; editing = null; if (sheet === 'peek') setSheet('half');
+  selected = id; editing = null; wxOpen = false; if (sheet === 'peek') setSheet('half');
   const d = devices.get(id); if (!d) return;
   if (viewshed && viewshed.id !== id) viewshed = null;
   if (fly) flyTo(d.loc.x, d.loc.y, 260, 1.05);
@@ -1951,7 +2143,7 @@ function select(id, fly) {
 }
 function closeDetail() {
   if (route) { route = null; drawRoute(); }
-  selected = null; editing = null; viewshed = null; detailOn(false);
+  wxOpen = false; selected = null; editing = null; viewshed = null; detailOn(false);
   logUnsub?.(); logUnsub = null; compose(); dirty = true;
 }
 function subscribeLog(id) {
@@ -1964,6 +2156,7 @@ function subscribeLog(id) {
 }
 function renderDetail() {
   if (route) return renderRoute();
+  if (wxOpen) return renderWx();
   const d = devices.get(selected); if (!d) return closeDetail();
   if (editing) return renderForm();
   const t = TYPES[d.typ] || TYPES.jine, ll = toWGS(d.loc.x, d.loc.y), alt = hAt(d.loc.x, d.loc.y), por = cAt(d.loc.x, d.loc.y);
@@ -2251,7 +2444,8 @@ const ASTRO = (() => {
     const t = x => x == null ? null : new Date(day0.valueOf() + x * 36e5);
     return { rise: t(rise), set: t(set) };
   }
-  return { sunTimes, moonIllum, moonTimes };
+  function sunAlt(date, lat, lng) { const lw = rad * -lng, phi = rad * lat, d = toDays(date), c = sunC(d); return alt(sid(d, lw) - c.ra, phi, c.dec); }
+  return { sunTimes, moonIllum, moonTimes, moonAlt, sunAlt };
 })();
 const hm = d => d ? d.toLocaleTimeString('cs-CZ', { hour: '2-digit', minute: '2-digit', timeZone: 'Europe/Prague' }) : '–';
 function moonName(p) {
@@ -2389,6 +2583,11 @@ $('#zOut').onclick = () => { const v = camera.position.clone().sub(controls.targ
 $('#north').onclick = () => { const l = fromW(controls.target); flyTo(l.x, l.y, camera.position.distanceTo(controls.target), controls.getPolarAngle(), 0); };
 $('#dim').onclick = () => set2D(!is2D);
 $('#home').onclick = homeView;
+$('#wxBtn').onclick = () => wxOpen ? closeDetail() : openWx();
+$('#windBtn').onclick = () => setWindLayer(!L.vitr);
+$('#windChip').onclick = openWx;
+$('#sunLine').onclick = openWx;
+$('#windBtn').setAttribute('aria-pressed', !!L.vitr);
 
 for (const b of document.querySelectorAll('#tabs button')) b.onclick = () => showPane(b.dataset.p);
 function showPane(id) {
@@ -2408,6 +2607,7 @@ $('#layers').addEventListener('change', e => {
   if (buildGroup) buildGroup.visible = L.budovy;
   if (fence) fence.visible = L.honitba;
   if (k === 'honitba') colorTrees();
+  if (k === 'vitr') setWindLayer(L.vitr);
   compose(); dirty = true;
 });
 function setBaseBtns() { for (const b of document.querySelectorAll('#baseSeg button')) b.setAttribute('aria-pressed', b.dataset.b === base); }
@@ -2523,7 +2723,7 @@ async function start(hot) {
     ltxt.textContent = 'Mapu se nepodařilo načíst. Obnov stránku.';
   }
 }
-let lastCam = '';
+let lastCam = '', windT = 0;
 let lastT = 0;
 // rozlišení podle výkonu: když se snímky vlečou, ubrat pixely (a při rezervě zase přidat)
 let lastRender = 0, frameT = [];
@@ -2543,6 +2743,8 @@ function loop(now) {
   stepAnim(now);
   if (drv.on) stepDrive(dt);
   else if (!fp.on) { controls.update(); keepAboveGround(); }
+  if (L.vitr && wind != null && !drv.on) { windT += dt; if (windT >= (LQ ? 0.06 : 0.033)) { if (stepWindFx(windT)) dirty = true; windT = 0; } }
+  else if (windFx?.obj.visible) { windFx.obj.visible = false; dirty = true; }
   const key = camera.position.toArray().map(v => v.toFixed(2)).join() + camera.rotation.toArray().slice(0, 3).map(v => (+v).toFixed(4)).join() + camera.fov;
   if (key !== lastCam) { lastCam = key; dirty = true; }
   if (!dirty) { lastRender = 0; return; }

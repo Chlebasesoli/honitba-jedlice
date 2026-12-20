@@ -1,7 +1,7 @@
 """Předpověď větru pro honitbu Jedlice z MET Norway (yr.no, locationforecast 2.0, zdarma bez klíče).
 
 Vypíše JSON pro dokument `nastaveni/vitr` v databázi mapy:
-  {"upd": ISO čas modelu, "zdroj": "MET Norway (yr.no)", "h": [[ms, odkud°, m/s, °C, oblačnost %, srážky mm/h], …]}
+  {"upd": ISO čas modelu, "zdroj": "MET Norway (yr.no)", "h": [[ms, odkud°, m/s, °C, oblačnost %, srážky mm/h, tlak hPa, vlhkost %], …]}
 Hodinová data na ~60 hodin dopředu. Mapa z nich bere vítr pro zvolený čas.
 Spuštění: python3 tools/vitr.py > /tmp/vitr.json
 """
@@ -23,7 +23,8 @@ def main():
         n1 = t['data'].get('next_1_hours', {}).get('details', {})
         if 'wind_speed' not in i or 'wind_from_direction' not in i: continue
         rows.append([ms, round(i['wind_from_direction']), round(i['wind_speed'], 1), round(i.get('air_temperature', 0), 1),
-                     round(i.get('cloud_area_fraction', 0)), n1.get('precipitation_amount')])
+                     round(i.get('cloud_area_fraction', 0)), n1.get('precipitation_amount'),
+                     round(i.get('air_pressure_at_sea_level', 0), 1), round(i.get('relative_humidity', 0))])
     rows = [r for r in rows if r[0] - rows[0][0] <= 60 * 3600 * 1000]
     json.dump({'upd': pr['meta']['updated_at'], 'zdroj': 'MET Norway (yr.no)', 'h': rows}, sys.stdout, separators=(',', ':'))
 

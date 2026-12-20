@@ -144,6 +144,23 @@ label.chk input{width:20px;height:20px;accent-color:var(--forest2)}
 #mnav{display:none}
 #sunLine{margin-top:6px;font-size:13px;color:#cfe0d3}
 #sunLine b{color:#fff;font-weight:600}
+#sunLine{cursor:pointer}#sunLine::after{content:' · počasí ›';color:#ffb37a;font-weight:600}
+#hud button[aria-pressed=true]{background:#2f6fa8;color:#fff}
+#windChip{position:absolute;left:12px;top:12px;z-index:3;border:0;border-radius:20px;background:rgba(20,32,25,.84);color:#fff;font:600 14px Barlow,sans-serif;padding:7px 14px;display:flex;gap:6px;align-items:center;box-shadow:0 2px 10px rgba(0,0,0,.3);white-space:nowrap}
+#windChip[hidden]{display:none}
+.warr.sm{display:inline-grid;width:22px;height:22px;font-size:14px;font-weight:800;line-height:1}
+.wxt{font:700 17px "Barlow Condensed",sans-serif;margin:14px 0 6px;letter-spacing:.2px}
+.wxc{border:1px solid rgba(0,0,0,.1);border-left:5px solid #999;border-radius:10px;padding:8px 10px;margin:0 0 8px;background:rgba(255,255,255,.55)}
+.wxc.r5,.wxc.r4{border-left-color:#2e8b4e}.wxc.r3{border-left-color:#d19a1c}.wxc.r2,.wxc.r1{border-left-color:#c0392b}
+.wxh{display:flex;justify-content:space-between;gap:8px;align-items:baseline}.wxh span{font-size:13px;opacity:.75}
+.wxm{display:flex;gap:6px;align-items:center;font-size:14px;margin-top:3px}
+.wxr{margin-top:3px;font-weight:700}.wxr .st{color:#e08a00;letter-spacing:1px}
+.wxc ul{margin:4px 0 0;padding-left:18px;font-size:13.5px}.wxc li.p::marker{content:'＋ ';color:#2e8b4e}.wxc li.m::marker{content:'－ ';color:#c0392b}.wxc li.z::marker{content:'· '}
+.wxmoon{display:grid;gap:6px}.mbars{display:flex;align-items:flex-end;gap:3px;height:36px;padding:2px 0;border-bottom:1px solid rgba(0,0,0,.15)}.mbars i{flex:1;background:#e7c95a;border-radius:2px 2px 0 0}
+.wxtab{display:flex;gap:4px;overflow-x:auto;padding-bottom:4px;-webkit-overflow-scrolling:touch}
+.wxtab>div{flex:0 0 52px;display:flex;flex-direction:column;align-items:center;gap:2px;background:rgba(0,0,0,.04);border-radius:8px;padding:5px 2px;font-size:12px}
+.wxtab b{font-size:15px}.wxtab .dl{font-weight:700;white-space:nowrap}
+.wxtips{padding-left:18px;font-size:14px;display:grid;gap:6px;margin:0}
 .kv{display:grid;grid-template-columns:auto 1fr;gap:4px 14px;font-size:14px}
 .kv span:nth-child(odd){color:var(--mut)}
 .kv b{font-weight:600}
@@ -161,7 +178,9 @@ label.chk input{width:20px;height:20px;accent-color:var(--forest2)}
  #mnav button.acc{background:var(--acc);color:#fff}
  #mtitle{position:absolute;left:12px;top:12px;background:var(--forest);color:#fff;border-radius:12px;padding:7px 12px;z-index:3}
  #mtitle h1{font-size:22px}
- #hud{bottom:80px;right:10px}
+ #hud{bottom:80px;right:10px;gap:6px}
+ #hud button{width:44px;height:44px}
+ #windChip{top:62px;left:50%;transform:translateX(-50%)}
  #coord{display:none}
  #detail{left:0;right:0;top:auto;bottom:0;width:auto;max-height:54vh;border-radius:16px 16px 0 0;z-index:8;transition:max-height .22s ease;overscroll-behavior:contain}
  #detail.full{max-height:calc(100% - 64px)}
@@ -191,7 +210,7 @@ label.chk input{width:20px;height:20px;accent-color:var(--forest2)}
 body.drvon #dvHelp{display:block}
 #drvmsg{position:absolute;left:50%;top:86px;transform:translateX(-50%);background:rgba(255,255,255,.96);color:#16231b;padding:8px 14px;border-radius:12px;font-weight:600;display:none;gap:10px;align-items:center;z-index:7;box-shadow:0 4px 16px rgba(0,0,0,.3);max-width:calc(100% - 24px)}
 #drvmsg.on{display:flex}
-body.drvon #hud,body.drvon #mnav,body.drvon #mtitle,body.drvon #coord{display:none!important}
+body.drvon #windChip,body.drvon #hud,body.drvon #mnav,body.drvon #mtitle,body.drvon #coord{display:none!important}
 @media (pointer:coarse){body.drvon #dvHelp{display:none}}
 @media (pointer:fine){#drvpad{display:none!important}}
 @media (min-width:761px){#mtitle{display:none}}
@@ -278,9 +297,12 @@ body.drvon #hud,body.drvon #mnav,body.drvon #mtitle,body.drvon #coord{display:no
    <button id="zOut" title="Oddálit" aria-label="Oddálit">−</button>
    <button id="north" title="Natočit na sever" aria-label="Natočit na sever"><svg viewBox="0 0 24 24"><path d="M12 2l5 14-5-3-5 3z" fill="#c33"/><path d="M12 22l-5-6 5 3 5-3z" fill="currentColor" opacity=".55"/></svg></button>
    <button id="dim" title="Přepnout 2D / 3D" aria-label="Přepnout 2D a 3D">2D</button>
+   <button id="windBtn" title="Vítr na mapě" aria-label="Vítr na mapě" aria-pressed="false"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round"><path d="M3 8h11a3 3 0 1 0-3-3M3 12h16a3 3 0 1 1-3 3M3 16h8"/></svg></button>
+   <button id="wxBtn" title="Myslivecké počasí" aria-label="Myslivecké počasí"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round"><path d="M14 3a6.5 6.5 0 1 0 7 8.5A5 5 0 0 1 14 3z"/><path d="M5 20h9a3 3 0 0 0 0-6 4 4 0 0 0-7.6 1.2A2.4 2.4 0 0 0 5 20z" fill="var(--panel)"/></svg></button>
    <button id="home" title="Celá oblast" aria-label="Celá oblast"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><path d="M4 9V4h5M20 9V4h-5M4 15v5h5M20 15v5h-5"/></svg></button>
   </div>
   <div id="fpbar"><button class="btn" id="fpL" aria-label="Otočit doleva">⟲</button><button class="btn" id="fpZ">Dalekohled</button><button class="btn" id="fpR" aria-label="Otočit doprava">⟳</button><button class="btn" id="fpX">Zpět na mapu</button></div>
+  <button id="windChip" hidden></button>
   <section id="detail" aria-live="polite"></section>
   <div id="drvbar"><div class="spd"><b id="dvSpd">0 km/h</b><small id="dvInfo"></small></div><button class="btn small" id="dvAuto">▶ Po trase</button><button class="btn small" id="dvWarp">×1</button><button class="btn small" id="dvCam">Z kabiny</button><button class="btn small" id="dvMode">Vystoupit</button><button class="btn small" id="dvX">Konec</button></div>
   <div id="drvmsg" role="status"></div>
