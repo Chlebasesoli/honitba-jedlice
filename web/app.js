@@ -2190,6 +2190,7 @@ async function initDB() {
       status('', 'Přihlašuji…');
       SA = await import('./standalone.js'); SAc = await SA.connect(FIREBASE);
       db = SAc.db; user = SAc.user; assets = SAc.assets;
+      $('#mapaOdkaz').hidden = false;
       wxDirect();
     }
   } catch (e) { console.error(e); db = null; }

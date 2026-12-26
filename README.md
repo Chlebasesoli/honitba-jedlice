@@ -8,6 +8,12 @@ Na iPhonu ji otevři v Safari a dej Sdílet → Přidat na plochu. Pak se spouš
 
 Sdílená data (zařízení, deník, závory, hranice, fotky) jsou ve Firebase (Firestore, projekt `honitba-jedlice`), pravidla přístupu jsou v `firestore.rules`. Počasí a vítr bere aplikace přímo z MET Norway (yr.no). Stejná stránka běží i jako Claude artefakt, tam používá databázi Claude.
 
+## Porostní mapa a naháňka
+
+`web/mapa/` je 2D porostní mapa s naháňkou a 3D pohledem na leče, dostupná na `/mapa/` nebo z 3D mapy přes Nástroje. Přihlášení je stejné.
+
+**Tenhle repozitář je veřejný.** Zařízení, slaniska, úlovky, kryty a naháňky sem proto nepatří. Jsou v databázi v dokumentu `nastaveni/porostni-mapa` a vidí je jen schválení členové. Nahrává je správce nebo člen s právem upravovat na `/mapa/#nahrat` ze souboru `jedlice-data.json`.
+
 ## Struktura
 
 - `web/` – hotová aplikace (`index.html`, `app.js`, `lexikon.js`, Three.js z CDN) a připravená data v `web/data/`
